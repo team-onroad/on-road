@@ -495,7 +495,7 @@ def _initial(spec: dict, user: User, reusable: dict) -> tuple[list[dict], str | 
     if not _writable(spec):
         return [], None
     if spec["value_source"] == "profile":
-        v = doc_spec.profile_value(spec["profile_key"], user.name, user.birth_date, user.region, user.phone)
+        v = doc_spec.profile_value(spec["profile_key"], user.name, user.birth_date, user.region, user.phone, care_end(user))
         if v:
             return [{"text": v, "source": "profile"}], None
     key = doc_spec.reuse_key(spec)
@@ -653,8 +653,27 @@ def prepare(db: Session, user: User, doc: Document) -> bool:
     from app.services import doc_groups
 
     changed = doc_groups.ensure(db, user, doc)
+    changed = fill_profile(db, user, doc) > 0 or changed
     db.flush()
     return auto_complete(db, doc) > 0 or changed
+
+
+def fill_profile(db: Session, user: User, doc: Document) -> int:
+    """내 정보로 채우는 칸이 비어 있으면 지금 내 정보로 (양식 검수로 내 정보 칸이 된 칸, 그 뒤에 넣은 퇴소한 날 등). 채운 칸 수"""
+    if doc.status == "exported" or doc.personal_cleared_at is not None:
+        return 0
+    specs = _specs(doc)
+    n = 0
+    for r in _rows(db, doc):
+        spec = specs.get(r.field_id)
+        if (spec is None or spec.get("value_source") != "profile" or r.is_completed or _value(r.segments).strip()
+                or not _writable(spec)):
+            continue
+        v = doc_spec.profile_value(spec.get("profile_key"), user.name, user.birth_date, user.region, user.phone, care_end(user))
+        if v:
+            r.segments = [{"text": v, "source": "profile"}]
+            n += 1
+    return n
 
 
 # 양식 검수로 바뀌는 칸 모양 · 고르는 방식 (쓴 값은 그대로)
@@ -749,12 +768,39 @@ def fill_from_others(db: Session, user: User, doc: Document) -> int:
 
 # ---------------- 내 정보가 바뀌면 서류 칸에도 ----------------
 
-PROFILE_KEYS = ("name", "birth_date", "region", "phone", "age")
+PROFILE_KEYS = ("name", "birth_date", "region", "phone", "age", "care_end")
 
 
 def profile_snapshot(user: User) -> dict[str, str | None]:
     """서류 칸에 들어가는 형태의 내 정보 (이름 · 생년월일 · 지역 · 전화)"""
-    return {k: doc_spec.profile_value(k, user.name, user.birth_date, user.region, user.phone) for k in PROFILE_KEYS}
+    return {k: doc_spec.profile_value(k, user.name, user.birth_date, user.region, user.phone, care_end(user)) for k in PROFILE_KEYS}
+
+
+def care_end(user: User) -> date | None:
+    """보호가 끝난(끝나는) 날: 퇴소 후면 퇴소한 날(left_on), 퇴소 전이면 퇴소 예정일(d_date)"""
+    return getattr(user, "left_on", None) if user.status == "left_care" else user.d_date
+
+
+def sync_family(db: Session, user: User) -> int:
+    """설정의 가족이 바뀌면 내보내기 전 서류의 가족 묶음 빈 칸에 다시 채운다 (적어 둔 값은 그대로). 바꾼 서류 수"""
+    from app.services import doc_groups
+
+    n = 0
+    docs = db.scalars(select(Document).where(Document.user_id == user.id, Document.status != "exported"))
+    for doc in docs:
+        specs = _specs(doc)
+        gs = {b: g for b, g in doc_groups.groups(specs).items() if doc_groups.is_family(b)}
+        if not gs:
+            continue
+        rows = {r.field_id: r for r in _rows(db, doc)}
+        counts = doc_groups.counts(doc)
+        for base, g in gs.items():
+            doc_groups._fill_family(g, rows, specs, counts.get(base, 1), list(user.family))
+        _touch(doc)
+        n += 1
+    if n:
+        db.commit()
+    return n
 
 
 def sync_profile(db: Session, user: User, before: dict[str, str | None]) -> int:

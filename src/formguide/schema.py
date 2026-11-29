@@ -12,7 +12,7 @@ InputType = Literal[
 ValueSource = Literal["profile", "user", "handwrite", "office"]
 # 프로필에서 가져올 수 있는 값. 이 밖의 개인정보는 앱이 받지 않는다
 # age: 생년월일로 오늘 기준 만 나이를 계산해 넣는다
-ProfileKey = Literal["name", "birth_date", "region", "phone", "age"]
+ProfileKey = Literal["name", "birth_date", "region", "phone", "age", "care_end"]
 
 
 class FormField(BaseModel):

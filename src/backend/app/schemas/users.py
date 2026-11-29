@@ -156,6 +156,7 @@ class UserUpdate(BaseModel):
     region: Region | None = None
     status: Status | None = None
     d_date: date | None = None
+    left_on: date | None = None  # 퇴소한 날. null 이면 지운다
     work: Work | None = None
     district: str | None = None  # null · 빈 문자열이면 지운다
     family: list[FamilyMemberIn] | None = None  # 보낸 목록으로 통째로 바꾼다 (빈 목록이면 모두 지움)
@@ -167,7 +168,7 @@ class UserUpdate(BaseModel):
     _interest_tags = field_validator("interest_tags")(_check_interest_tags)
     _district = field_validator("district")(_check_district)
     _family = field_validator("family")(_check_family)
-    _dates = field_validator("birth_date", "d_date", mode="before")(_date_string_only)
+    _dates = field_validator("birth_date", "d_date", "left_on", mode="before")(_date_string_only)
     _phone_empty = field_validator("phone", mode="before")(_empty_phone_to_none)
     _phone = field_validator("phone")(_check_phone)
     _name = field_validator("name")(_normalize_name)
@@ -198,6 +199,7 @@ class UserResponse(BaseModel):
     stage: Stage
     d_date: date | None
     d_day: int | None
+    left_on: date | None = None  # 퇴소한 날
     work: Work | None
     district: str | None
     family: list[FamilyMemberOut]

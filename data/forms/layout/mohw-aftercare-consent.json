@@ -58,6 +58,8 @@
    "label": "보호종료(예정)일",
    "section": "대상자",
    "input_type": "date",
+   "value_source": "profile",
+   "profile_key": "care_end",
    "guide": "보호가 끝난(또는 끝날) 날을 적어요.",
    "example": "2026.12.31",
    "cover": true,

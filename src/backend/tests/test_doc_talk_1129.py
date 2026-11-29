@@ -235,3 +235,41 @@ def test_grounded_rejects_unknown_quotes():
     assert doc_qa.grounded("'성명'에 이름을 적어요.", ctx, "q")
     assert not doc_qa.grounded("'소득 금액' 칸에 적어요.", ctx, "q")
     assert doc_qa.grounded("'해당 없음'이라고 하세요.", ctx, "q")
+
+
+# ---------------- 사용자 정보 연동 (퇴소한 날 · 설정 가족 → 서류)
+
+
+def test_left_on_is_stored_and_fills_care_end(api, db_session, doc_llm):
+    user = _user(db_session, status="left_care")
+    r = api.patch(f"/api/users/{user.id}", json={"left_on": "2025-02-28"})
+    assert r.status_code == 200 and r.json()["left_on"] == "2025-02-28"
+    assert api.patch(f"/api/users/{user.id}", json={"left_on": "2099-01-01"}).status_code == 422
+    data = _open(api, db_session, user, "mohw-aftercare-consent").json()
+    f = next(x for x in data["fields"] if x["field_id"] == "care_end_date")
+    assert (f["value"], f["auto_filled"]) == ("2025.02.28", True)
+    # 날짜는 확인을 받는다 (자동 완료 안 함). 내 정보에서 고치면 서류 칸도 바뀐다
+    assert f["is_completed"] is False
+    api.patch(f"/api/users/{user.id}", json={"left_on": "2025-03-01"})
+    got = api.get(f"/api/documents/{data['document_id']}?user_id={user.id}").json()
+    assert next(x for x in got["fields"] if x["field_id"] == "care_end_date")["value"] == "2025.03.01"
+
+
+def test_care_end_before_leaving_is_planned_date(api, db_session, doc_llm):
+    user = _user(db_session, status="leaving_soon", d_date=date(2027, 2, 28))
+    data = _open(api, db_session, user, "mohw-aftercare-consent").json()
+    assert next(x for x in data["fields"] if x["field_id"] == "care_end_date")["value"] == "2027.02.28"
+
+
+def test_family_change_in_settings_fills_open_documents(api, db_session, doc_llm):
+    user = _user(db_session)
+    data = _open(api, db_session, user, "child-foster-apply").json()
+    by = {f["field_id"]: f for f in data["fields"]}
+    assert by["family1_name"]["value"] == ""
+    r = api.patch(f"/api/users/{user.id}", json={"family": [
+        {"relation": "child", "gender": "female", "birth_date": "2020-05-01", "name": "이하늘"}]})
+    assert r.status_code == 200 and r.json()["family"][0]["name"] == "이하늘"
+    got = api.get(f"/api/documents/{data['document_id']}?user_id={user.id}").json()
+    by = {f["field_id"]: f for f in got["fields"]}
+    assert (by["family1_relation"]["value"], by["family1_name"]["value"], by["family1_birth_date"]["value"]) == (
+        "자녀", "이하늘", "2020.05.01")

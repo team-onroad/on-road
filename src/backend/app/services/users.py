@@ -49,6 +49,7 @@ def to_response(user: User, today: date) -> UserResponse:
         stage=user.stage,
         d_date=user.d_date,
         d_day=calc_d_day(user.d_date, today),
+        left_on=user.left_on,
         work=user.work,
         district=user.district,
         family=[
@@ -96,9 +97,12 @@ def update_user(db: Session, user: User, data: UserUpdate, today: date) -> User:
     changes = data.model_dump(exclude_unset=True, exclude={"family"})
     if "birth_date" in changes:
         _check_birth_date(changes["birth_date"], today)
+    if changes.get("left_on") is not None and changes["left_on"] > today:
+        raise AppError(422, "INVALID_LEFT_ON", "퇴소한 날은 오늘보다 늦을 수 없어요.")
     # 시/도를 바꾸면 예전 시 · 군 · 구는 맞지 않으니 지운다 (같은 요청에 district 가 있으면 그 값)
     if "region" in changes and changes["region"] != user.region and "district" not in changes:
         changes["district"] = None
+    family_before = [(m.relation, m.gender, m.birth_date, m.name) for m in user.family] if data.family is not None else None
     if data.family is not None:
         user.family = _family_rows(data.family, today)
 
@@ -121,6 +125,9 @@ def update_user(db: Session, user: User, data: UserUpdate, today: date) -> User:
     # 이름 · 생년월일 · 지역 · 전화가 바뀌면 그 정보를 쓰는 서류 칸에도 반영한다 (상담 · 문서 AI 확인 카드, 설정 화면 공통)
     if writer.sync_profile(db, user, before):
         db.refresh(user)
+    # 설정의 가족이 바뀌면 쓰는 중인 서류의 가족 칸(빈 칸)에도 채운다
+    if family_before is not None and family_before != [(m.relation, m.gender, m.birth_date, m.name) for m in user.family]:
+        writer.sync_family(db, user)
     return user
 
 

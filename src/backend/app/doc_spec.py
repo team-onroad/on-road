@@ -258,7 +258,11 @@ def format_phone(phone: str) -> str:
     return phone
 
 
-def profile_value(profile_key: str | None, name: str, birth_date: date, region: str, phone: str | None) -> str | None:
+def profile_value(profile_key: str | None, name: str, birth_date: date, region: str, phone: str | None,
+                  care_end: date | None = None) -> str | None:
+    """care_end: 보호가 끝난(끝나는) 날 (퇴소 후면 퇴소한 날, 퇴소 전이면 퇴소 예정일)"""
+    if profile_key == "care_end":
+        return care_end.strftime("%Y.%m.%d") if care_end else None
     if profile_key == "name":
         return name
     if profile_key == "birth_date":
