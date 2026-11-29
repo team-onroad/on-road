@@ -120,9 +120,34 @@
         "page": 0,
         "rect": [
           411,
-          172,
+          171,
           481,
-          183
+          184.1
+        ],
+        "how": "table_right",
+        "template_text": null,
+        "found_by": "layout_spec"
+      }
+    },
+    {
+      "id": "child_postcode",
+      "label": "우편번호",
+      "section": "지원신청 아동",
+      "input_type": "text",
+      "value_source": "user",
+      "profile_key": null,
+      "required": false,
+      "guide": "주소의 우편번호 5자리를 적어요.",
+      "example": "06236",
+      "evidence": "우편번호",
+      "sensitive": false,
+      "box": {
+        "page": 0,
+        "rect": [
+          199.2,
+          185.0,
+          224.7,
+          198.0
         ],
         "how": "table_right",
         "template_text": null,
@@ -145,9 +170,34 @@
         "page": 0,
         "rect": [
           229.6,
-          185,
+          184.9,
           481,
-          197
+          198.1
+        ],
+        "how": "table_right",
+        "template_text": null,
+        "found_by": "layout_spec"
+      }
+    },
+    {
+      "id": "child_residence_postcode",
+      "label": "우편번호",
+      "section": "지원신청 아동",
+      "input_type": "text",
+      "value_source": "user",
+      "profile_key": null,
+      "required": false,
+      "guide": "거주지 주소의 우편번호 5자리를 적어요.",
+      "example": "06236",
+      "evidence": "우편번호",
+      "sensitive": false,
+      "box": {
+        "page": 0,
+        "rect": [
+          199.2,
+          199.0,
+          224.7,
+          212.0
         ],
         "how": "table_right",
         "template_text": null,
@@ -170,9 +220,9 @@
         "page": 0,
         "rect": [
           229.6,
-          199,
+          198.9,
           481,
-          211
+          212.0
         ],
         "how": "table_right",
         "template_text": null,
@@ -384,6 +434,31 @@
       }
     },
     {
+      "id": "guardian_postcode",
+      "label": "우편번호",
+      "section": "후견인(법정대리인)",
+      "input_type": "text",
+      "value_source": "user",
+      "profile_key": null,
+      "required": false,
+      "guide": "주소의 우편번호 5자리를 적어요.",
+      "example": "06236",
+      "evidence": "우편번호",
+      "sensitive": false,
+      "box": {
+        "page": 0,
+        "rect": [
+          235.5,
+          295.0,
+          261.1,
+          307.5
+        ],
+        "how": "table_right",
+        "template_text": null,
+        "found_by": "layout_spec"
+      }
+    },
+    {
       "id": "guardian_address",
       "label": "주소",
       "section": "후견인(법정대리인)",
@@ -398,10 +473,10 @@
       "box": {
         "page": 0,
         "rect": [
-          266.0,
-          295,
+          266,
+          294.6,
           481,
-          307
+          307.8
         ],
         "how": "table_right",
         "template_text": null,
@@ -534,6 +609,31 @@
       }
     },
     {
+      "id": "carer_postcode",
+      "label": "우편번호",
+      "section": "보호자",
+      "input_type": "text",
+      "value_source": "user",
+      "profile_key": null,
+      "required": false,
+      "guide": "주소의 우편번호 5자리를 적어요.",
+      "example": "06236",
+      "evidence": "우편번호",
+      "sensitive": false,
+      "box": {
+        "page": 0,
+        "rect": [
+          235.5,
+          337.0,
+          261.1,
+          349.5
+        ],
+        "how": "table_right",
+        "template_text": null,
+        "found_by": "layout_spec"
+      }
+    },
+    {
       "id": "carer_address",
       "label": "주소",
       "section": "보호자",
@@ -548,10 +648,10 @@
       "box": {
         "page": 0,
         "rect": [
-          266.0,
-          337,
+          266,
+          336.5,
           481,
-          349
+          349.7
         ],
         "how": "table_right",
         "template_text": null,
@@ -668,6 +768,7 @@
             394.9
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },

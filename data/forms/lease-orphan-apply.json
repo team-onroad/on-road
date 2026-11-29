@@ -456,7 +456,7 @@
       "value_source": "user",
       "profile_key": null,
       "required": false,
-      "guide": "가족의 성별을 적어요.",
+      "guide": "가족의 성별을 골라요.",
       "example": null,
       "evidence": "성별",
       "sensitive": false,
@@ -470,6 +470,10 @@
         ],
         "how": "table_right",
         "template_text": null,
+        "choices": [
+          "남",
+          "여"
+        ],
         "found_by": "layout_spec"
       }
     },
@@ -556,7 +560,7 @@
       "value_source": "user",
       "profile_key": null,
       "required": false,
-      "guide": "가족의 성별을 적어요.",
+      "guide": "가족의 성별을 골라요.",
       "example": null,
       "evidence": "성별",
       "sensitive": false,
@@ -570,6 +574,10 @@
         ],
         "how": "table_right",
         "template_text": null,
+        "choices": [
+          "남",
+          "여"
+        ],
         "found_by": "layout_spec"
       }
     },
@@ -656,7 +664,7 @@
       "value_source": "user",
       "profile_key": null,
       "required": false,
-      "guide": "가족의 성별을 적어요.",
+      "guide": "가족의 성별을 골라요.",
       "example": null,
       "evidence": "성별",
       "sensitive": false,
@@ -670,6 +678,10 @@
         ],
         "how": "table_right",
         "template_text": null,
+        "choices": [
+          "남",
+          "여"
+        ],
         "found_by": "layout_spec"
       }
     },

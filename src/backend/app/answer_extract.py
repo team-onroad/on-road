@@ -42,6 +42,8 @@ def kind_of(spec: dict) -> str:
         return "email"
     if "사업자등록번호" in label or "고유번호" in label:
         return "bizno"
+    if label.endswith("우편번호"):
+        return "postcode"
     if spec.get("profile_key") == "name" or label.endswith(("성명", "이름", "예금주", "대표자명", "대표자명(위탁부모)")):
         return "name"
     return "text"
@@ -207,6 +209,7 @@ RETRY = {
     "address": "주소를 다시 알려 주세요. 시·구·도로명과 번호까지요. (예: 서울시 OO구 OO로 12)",
     "email": "이메일 주소를 다시 알려 주세요. (예: name@example.com)",
     "bizno": "사업자등록번호(고유번호) 10자리를 알려 주세요. (예: 123-45-67890)",
+    "postcode": "우편번호 5자리를 알려 주세요. (예: 06236)",
 }
 
 
@@ -224,6 +227,9 @@ def extract(spec: dict, message: str) -> tuple[str | None, str]:
         return (m.group(0) if m else None), kind
     if kind == "bizno":
         return _bizno(message), kind
+    if kind == "postcode":
+        digits = "".join(_DIGITS_RE.findall(message))
+        return (digits if len(digits) == 5 else None), kind
     return strip_tail_text(message), kind
 
 
@@ -250,7 +256,7 @@ def problem(spec: dict, value: str) -> str | None:
     if not text:
         return None
     kind = kind_of(spec)
-    if kind != "name" and (is_noise(text) or looks_mash(text)):
+    if kind not in ("name", "postcode") and (is_noise(text) or looks_mash(text)):
         name = spec.get("easy_label") or spec["label"]
         return f"아무렇게나 친 글자나 같은 글자를 이어 쓴 것 같아요. '{name}'에 들어갈 내용을 적어 주세요."
     if kind == "name":
@@ -267,6 +273,8 @@ def problem(spec: dict, value: str) -> str | None:
         return None if _EMAIL_RE.fullmatch(text) else "이메일 주소 모양이 아니에요. @ 앞뒤를 확인해 주세요. (예: name@example.com)"
     if kind == "bizno":
         return None if _bizno(text) else RETRY["bizno"]
+    if kind == "postcode":
+        return None if re.fullmatch(r"\d{5}", text) else "우편번호는 숫자 5자리예요. (예: 06236)"
     if spec.get("essay") and len("".join(text.split())) < ESSAY_MIN:
         return f"조금 더 자세히 적어 주세요. ({ESSAY_MIN}자 이상)"
     return None

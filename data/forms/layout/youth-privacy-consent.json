@@ -3,14 +3,31 @@
  "checked_on": "2026-11-27",
  "fields": [
   {
-   "id": "name_and_id",
-   "label": "성명(주민등록번호)",
-   "value_source": "handwrite",
-   "sensitive": true,
-   "guide": "이름과 주민등록번호는 제출할 때 직접 적어요.",
+   "id": "name",
+   "label": "성명",
+   "value_source": "profile",
+   "profile_key": "name",
+   "required": true,
+   "guide": "이름을 적어요.",
    "at": {
     "rect": [
      102,
+     650,
+     146,
+     670
+    ]
+   }
+  },
+  {
+   "id": "id_number",
+   "label": "주민등록번호",
+   "input_type": "id_number",
+   "value_source": "handwrite",
+   "sensitive": true,
+   "guide": "주민등록번호는 제출할 때 직접 적어요.",
+   "at": {
+    "rect": [
+     146,
      650,
      228,
      670

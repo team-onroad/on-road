@@ -112,7 +112,7 @@
       "value_source": "user",
       "profile_key": null,
       "required": true,
-      "guide": "성별을 적어요.",
+      "guide": "성별을 골라요.",
       "example": "여",
       "evidence": "성별",
       "sensitive": false,
@@ -126,6 +126,10 @@
         ],
         "how": "table_right",
         "template_text": null,
+        "choices": [
+          "남",
+          "여"
+        ],
         "found_by": "layout_spec"
       }
     },
@@ -625,6 +629,7 @@
             309.2
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -1200,6 +1205,7 @@
             506.4
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -1244,9 +1250,9 @@
         "page": 0,
         "rect": [
           188,
-          516,
+          515.3,
           250,
-          528
+          528.2
         ],
         "how": "table_right",
         "template_text": null,
@@ -1468,6 +1474,7 @@
             570.2
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },

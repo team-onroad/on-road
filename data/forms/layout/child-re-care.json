@@ -17,7 +17,7 @@
     {"id": "care_end_date", "label": "보호조치의 종료 또는 퇴소 연월일", "section": "보호이력", "input_type": "date", "guide": "보호가 끝났거나 퇴소한 날을 적어요.", "example": "2025.02.28", "at": {"under": "보호조치의종료또는퇴소연월일"}},
     {"id": "facility_address", "label": "주소(시설 또는 위탁가정 소재지)", "section": "보호이력", "input_type": "address", "guide": "보호받던 시설이나 위탁가정의 주소를 적어요.", "at": {"right_of": "주소(시설또는위탁가정소재지)"}},
     {"id": "care_type", "label": "보호구분", "section": "보호이력", "input_type": "checkbox", "guide": "보호받던 곳의 종류를 골라요.", "at": {"choices": "[]아동양육시설", "rows_below": 20}},
-    {"id": "re_care_reason", "label": "재보호 사유", "input_type": "checkbox", "guide": "다시 보호받으려는 까닭을 골라요. 여러 개 골라도 돼요.", "at": {"choices": "[]대학이하", "rows_below": 20}},
+    {"id": "re_care_reason", "label": "재보호 사유", "input_type": "checkbox", "guide": "다시 보호받으려는 까닭을 골라요. 여러 개 골라도 돼요.", "at": {"choices": "[]대학이하", "rows_below": 20}, "multi": true},
     {"id": "date", "label": "신청일", "input_type": "date", "guide": "신청하는 날짜를 적어요.", "at": {"date": "년월일#1"}},
     {"id": "applicant_signature", "label": "신청인(대리인) (서명 또는 인)", "input_type": "signature", "value_source": "handwrite", "guide": "제출할 때 직접 서명하거나 도장을 찍어요.", "at": {"right_of": "신청인(대리인)", "to": "(서명또는인)#1"}},
     {"id": "proxy_consent_signature", "label": "대리인(친족) (서명 또는 인)", "input_type": "signature", "value_source": "handwrite", "required": false, "guide": "친족이 대리 신청하며 행정정보 확인에 동의하면 대리인이 서명해요.", "at": {"right_of": "대리인(친족)", "to": "(서명또는인)#2"}}

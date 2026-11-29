@@ -404,13 +404,13 @@
         "page": 0,
         "rect": [
           101.5,
-          596.0,
-          124.1,
-          608.0
+          597.0,
+          510.0,
+          611.0
         ],
         "how": "table_right",
-        "template_text": null,
-        "cover": true,
+        "template_text": "○○지자체(운영기관장)귀하",
+        "line": "{} 지자체(운영기관장) 귀하",
         "found_by": "layout_spec"
       }
     }

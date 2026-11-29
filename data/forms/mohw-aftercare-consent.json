@@ -19,14 +19,15 @@
       "box": {
         "page": 0,
         "rect": [
-          340,
-          154,
-          382,
-          167
+          200,
+          156,
+          482.5,
+          171.5
         ],
         "how": "table_right",
-        "template_text": null,
-        "cover": true,
+        "template_text": "○○○○자립지원전담기관장귀하",
+        "align": "right",
+        "line": "{} 자립지원전담기관장 귀하",
         "found_by": "layout_spec"
       }
     },

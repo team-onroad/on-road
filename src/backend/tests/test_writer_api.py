@@ -104,6 +104,7 @@ def sample_value(f: dict) -> str:
     kind = kind_of(f)
     return {
         "name": "홍길동", "address": "서울시 강남구 테헤란로 12", "email": "test@example.com", "bizno": "123-45-67890",
+        "postcode": "06236",
     }.get(kind, "작성한 내용을 자세히 적었어요" if f.get("essay") else "작성한 내용")
 
 

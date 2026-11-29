@@ -491,6 +491,30 @@
       }
     },
     {
+      "id": "notification_method_other",
+      "label": "통지방법 기타",
+      "section": "신청인",
+      "input_type": "text",
+      "value_source": "user",
+      "profile_key": null,
+      "required": false,
+      "guide": "통지방법에서 기타를 골랐으면 받을 방법을 적어요.",
+      "example": "카카오톡",
+      "evidence": "기타( )",
+      "sensitive": false,
+      "box": {
+        "page": 0,
+        "rect": [
+          449.5,
+          327.0,
+          493.5,
+          338.0
+        ],
+        "how": "text_right",
+        "template_text": null
+      }
+    },
+    {
       "id": "institution_name",
       "label": "보호기관명*",
       "section": "보호기관",

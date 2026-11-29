@@ -291,6 +291,30 @@ def _fill_dashes(page: pymupdf.Page, rect: pymupdf.Rect, value: str, size: float
     return True
 
 
+def _cell_chars(spec: dict, value: str) -> list[str] | None:
+    """칸칸이 나뉜 번호 칸(cells)에 한 칸씩 넣을 글자. 날짜는 "2026.03.05" → 20260305, 번호는 숫자만"""
+    kind = spec.get("input_type")
+    if kind == "date":
+        m = _DATE_RE.search(value)
+        if not m:
+            return None
+        return list(f"{int(m.group(1)):04d}{int(m.group(2)):02d}{int(m.group(3)):02d}")
+    chars = re.sub(r"[^0-9A-Za-z]", "", value)
+    return list(chars) or None
+
+
+def _fill_cells(page: pymupdf.Page, cells: list[list[float]], chars: list[str], size: float = 9) -> bool:
+    """칸칸이 나뉜 자리(□□□□□□-□□□□□□□)에 글자를 하나씩 가운데 맞춰 쓴다. 칸 수와 글자 수가 같을 때만"""
+    if not cells or len(cells) != len(chars):
+        return False
+    font = _font()
+    for (x0, y0, x1, y1), ch in zip(cells, chars, strict=True):
+        s = min(size, (y1 - y0) * 0.8, (x1 - x0) * 1.2)
+        w = font.text_length(ch, fontsize=s)
+        page.insert_text(((x0 + x1 - w) / 2, (y0 + y1) / 2 + s * 0.35), ch, fontname=FONT_NAME, fontsize=s, color=INK)
+    return True
+
+
 def _phone_parts(value: str, sep: str) -> list[str]:
     """번호를 덩이로: "010-1234-5678" · "01012345678" → ["010", "1234", "5678"]"""
     parts = [p for p in re.split(sep, value.strip()) if p]
@@ -338,12 +362,54 @@ def _fill_phone_parens(page: pymupdf.Page, rect: pymupdf.Rect, value: str, size:
 def _cover_words(page: pymupdf.Page, rect: pymupdf.Rect, only: str | None = None) -> None:
     """칸 안 안내 글자를 칸 바탕색으로 가린다 (only 가 있으면 그 글자만)"""
     paper = _paper(page, rect)
-    for w in page.get_text("words", clip=rect):
-        if only is None or w[4] == only:
-            page.draw_rect(pymupdf.Rect(w[:4]) + (-0.5, -0.5, 0.5, 0.5), color=None, fill=paper, width=0)
+    words = [w for w in page.get_text("words", clip=rect) if only is None or w[4] == only]
+    if not words:
+        return
+    # 표 선: 가림 상자가 선을 지우지 않게 선 앞에서 멈춘다
+    hs, vs = [], []
+    for d in page.get_drawings():
+        for it in d["items"]:
+            if it[0] == "l":
+                a, b = it[1], it[2]
+                if abs(a.y - b.y) < 0.5:
+                    hs.append((a.y, min(a.x, b.x), max(a.x, b.x)))
+                elif abs(a.x - b.x) < 0.5:
+                    vs.append((a.x, min(a.y, b.y), max(a.y, b.y)))
+            elif it[0] == "re" and (it[1].height < 1.5 or it[1].width < 1.5):
+                r = it[1]
+                if r.height < 1.5:
+                    hs.append(((r.y0 + r.y1) / 2, r.x0, r.x1))
+                else:
+                    vs.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
+    for w in words:
+        # 기울임 글자((예시)본인)는 글자 상자 밖으로 조금 삐져나와서 넉넉히 가린다
+        x0, y0, x1, y1 = w[0] - 1.0, w[1] - 1.5, w[2] + 1.0, w[3] + 1.5
+        my, mx = (w[1] + w[3]) / 2, (w[0] + w[2]) / 2
+        for y, a, b in hs:  # 글자 아래쪽 반 ~ 가림 끝 사이의 선 (글자가 선 위에 앉아 있어도)
+            if a < w[2] and b > w[0]:
+                if my < y < y1:
+                    y1 = y - 0.5
+                if y0 < y < my:
+                    y0 = y + 0.5
+        for x, a, b in vs:
+            if a < w[3] and b > w[1]:
+                if mx < x < x1:
+                    x1 = x - 0.5
+                if x0 < x < mx:
+                    x0 = x + 0.5
+        page.draw_rect(pymupdf.Rect(x0, y0, max(x1, x0), max(y1, y0)), color=None, fill=paper, width=0)
 
 
-def _fill_parens(page: pymupdf.Page, rect: pymupdf.Rect, text: str) -> bool:
+def _paste_original(page: pymupdf.Page, src: pymupdf.Document | None, word: tuple, x: float, size: float, baseline: float) -> None:
+    """옮긴 원본 글자((), 귀하 등)를 원본 글꼴 · 굵기 그대로 x 에 붙인다 (원본이 없으면 같은 크기로 다시 쓴다)"""
+    r = pymupdf.Rect(word[:4])
+    if src is not None:
+        page.show_pdf_page(r + (x - r.x0, 0, x - r.x0, 0), src, page.number, clip=r)
+    else:
+        page.insert_text((x, baseline), word[4], fontname=FONT_NAME, fontsize=size, color=(0, 0, 0))
+
+
+def _fill_parens(page: pymupdf.Page, rect: pymupdf.Rect, text: str, src: pymupdf.Document | None = None) -> bool:
     """"(          )" 칸에 값이 길면: 닫는 괄호를 가리고 칸 끝까지 쓴 뒤 값 바로 뒤에 ")" 를 다시 쓴다"""
     words = sorted(page.get_text("words", clip=rect), key=lambda w: w[0])
     opens = [w for w in words if w[4].startswith("(")]
@@ -369,7 +435,7 @@ def _fill_parens(page: pymupdf.Page, rect: pymupdf.Rect, text: str) -> bool:
             _cover_words(page, rect, only=")")
             baseline = rect.y0 + (rect.height + size * 0.7) / 2
             page.insert_text((x0, baseline), text, fontname=FONT_NAME, fontsize=size, color=INK)
-            page.insert_text((x0 + w + 2, baseline), ")", fontname=FONT_NAME, fontsize=size, color=(0, 0, 0))
+            _paste_original(page, src, closes[0], x0 + w + 2, size, baseline)
             return True
     return False
 
@@ -521,7 +587,7 @@ def _free_part(page: pymupdf.Page, rect: pymupdf.Rect) -> pymupdf.Rect:
     return side or rect
 
 
-def _fill_box(page: pymupdf.Page, rect: pymupdf.Rect, text: str, align: str = "left") -> bool:
+def _fill_box(page: pymupdf.Page, rect: pymupdf.Rect, text: str, align: str = "left", tiny: bool = True) -> bool:
     """칸에 들어가면 True. 한 줄이면 세로 가운데, 여러 줄이면 위에서부터. 글자 크기를 줄여 가며 맞춘다.
     align="right": 칸 오른쪽 끝에 붙여 쓴다 (예: "____은행" 의 은행 이름)"""
     font = _font()
@@ -530,9 +596,21 @@ def _fill_box(page: pymupdf.Page, rect: pymupdf.Rect, text: str, align: str = "l
     # 띄어쓰기 없는 값(이름 · 전화번호 · 계좌번호)은 글자 중간에서 줄이 바뀌지 않게 한 줄로 작게 먼저
     one_line = " " not in text.strip() and "\n" not in text
     sizes = OVERLAY_SIZES
+    if one_line and "-" in text.strip("-") and font.text_length(text, fontsize=7) > rect.width:
+        # 좁고 높은 칸의 번호("010-1234-5678"): 아주 작게 한 줄보다 "-" 에서 두 줄로 (읽을 수 있는 크기로)
+        cut = min((i for i, ch in enumerate(text) if ch == "-"), key=lambda i: abs(i - len(text) / 2))
+        two = f"{text[:cut + 1]}\n{text[cut + 1:]}"
+        lines = two.split("\n")
+        for size in (9, 8, 7):
+            if rect.height >= size * 2.3 and max(font.text_length(x, fontsize=size) for x in lines) <= rect.width:
+                top = rect.y0 + (rect.height - size * 2.3) / 2
+                for i, line in enumerate(lines):
+                    x = rect.x1 - font.text_length(line, fontsize=size) if align == "right" else rect.x0
+                    page.insert_text((x, top + size * (1.0 + 1.2 * i)), line, fontname=FONT_NAME, fontsize=size, color=INK)
+                return True
     if one_line and font.text_length(text, fontsize=OVERLAY_SIZES[-1]) > rect.width:
         # 6pt 로도 한 줄에 안 들어가는 번호("010-1234-5678")는 더 작게 한 줄로 (5 · 4.5). 그래도 안 되면 줄바꿈
-        small = [s for s in (5, 4.5) if font.text_length(text, fontsize=s) <= rect.width]
+        small = [s for s in (5, 4.5) if font.text_length(text, fontsize=s) <= rect.width] if tiny else []
         if small:
             sizes = (*OVERLAY_SIZES, small[0])
     for size in sizes:
@@ -551,10 +629,136 @@ def _fill_box(page: pymupdf.Page, rect: pymupdf.Rect, text: str, align: str = "l
     return False
 
 
+_BREAK_AFTER = "@./-_,"
+
+
+def _wrap_tight(font: pymupdf.Font, text: str, size: float, width: float, by_char: bool = True) -> list[str] | None:
+    """띄어쓰기에서 줄을 바꾸고, 한 낱말이 칸보다 길면 @ . / - 뒤에서, 그래도 길면 글자에서 바꾼다"""
+    def fits(x: str) -> bool:
+        return font.text_length(x, fontsize=size) <= width
+
+    lines: list[str] = []
+    for word in text.split():
+        if lines and fits(f"{lines[-1]} {word}"):
+            lines[-1] = f"{lines[-1]} {word}"
+            continue
+        if fits(word):
+            lines.append(word)
+            continue
+        # 긴 낱말: "institution@" "example." "com" 조각으로 나눠 이어 붙인다
+        parts = [x for x in re.split(r"(?<=@)", word) if x]  # 이메일은 @ 뒤에서 먼저
+        if len(parts) < 2 or not all(fits(x) for x in parts):
+            parts = [x for x in re.split(f"(?<=[{re.escape(_BREAK_AFTER)}])", word) if x]
+        cur = ""
+        for part in parts:
+            if fits(cur + part):
+                cur += part
+                continue
+            if cur:
+                lines.append(cur)
+                cur = ""
+            if not by_char and not fits(part):
+                return None
+            for ch in part:  # 조각도 길면 글자에서
+                if cur and not fits(cur + ch):
+                    lines.append(cur)
+                    cur = ""
+                cur += ch
+        if cur:
+            lines.append(cur)
+    return lines if lines and all(fits(x) for x in lines) else None
+
+
+def _fill_tight(page: pymupdf.Page, rect: pymupdf.Rect, text: str, align: str = "left") -> bool:
+    """낮거나 좁은 칸에 안 들어가는 값: 줄 사이를 좁혀 두세 줄로 (6~7pt). 칸 높이 안에 들어갈 때만"""
+    font = _font()
+    # 낱말 중간에서 끊지 않는 크기를 먼저, 그래도 안 되면 글자에서 끊는다
+    for size, by_char in [(z, False) for z in (7, 6.5, 6)] + [(z, True) for z in (7, 6.5, 6)]:
+        lh = size * 1.08
+        lines = _wrap_tight(font, text.replace("\n", " "), size, rect.width, by_char)
+        if not lines or len(lines) * lh > rect.height + 0.2:
+            continue
+        top = rect.y0 + (rect.height - len(lines) * lh) / 2
+        for i, line in enumerate(lines):
+            x = rect.x1 - font.text_length(line, fontsize=size) if align == "right" else rect.x0
+            page.insert_text((x, top + lh * i + size * 0.88), line, fontname=FONT_NAME, fontsize=size, color=INK)
+        return True
+    return False
+
+
+def _fill_past_paren(page: pymupdf.Page, rect: pymupdf.Rect, text: str, src: pymupdf.Document | None = None) -> bool:
+    """"기타(      )" 처럼 괄호 안이 좁은 칸: 닫는 괄호를 가리고 그 오른쪽 빈자리까지 이어 쓴 뒤 괄호를 다시 쓴다.
+    오른쪽 빈자리 = 같은 줄의 다음 글자 · 세로선 · 쪽 여백 앞까지"""
+    mid = (rect.y0 + rect.y1) / 2
+    words = [w for w in page.get_text("words") if w[1] < mid < w[3]]
+    close = next((w for w in sorted(words, key=lambda w: w[0]) if w[4].startswith(")") and rect.x1 - 3 <= w[0] <= rect.x1 + 6), None)
+    if close is None:
+        return False
+    limit = page.rect.x1 - 36
+    for w in words:
+        if w[0] > close[2] + 0.5:
+            limit = min(limit, w[0] - 3)
+    for d in page.get_drawings():
+        for it in d["items"]:
+            if it[0] == "l" and abs(it[1].x - it[2].x) < 0.5 and min(it[1].y, it[2].y) < mid < max(it[1].y, it[2].y) and it[1].x > close[2]:
+                limit = min(limit, it[1].x - 2)
+            elif it[0] == "re" and it[1].width < 2 and it[1].y0 < mid < it[1].y1 and it[1].x0 > close[2]:
+                limit = min(limit, it[1].x0 - 2)
+    font = _font()
+    tail = close[4]
+    for size in OVERLAY_SIZES[1:]:
+        w = font.text_length(text, fontsize=size)
+        tw = font.text_length(tail, fontsize=size)
+        if size <= rect.height * 0.95 and rect.x0 + w + 2 + tw <= limit:
+            page.draw_rect(pymupdf.Rect(close[:4]) + (-0.5, -0.5, 0.5, 0.5), color=None, fill=(1, 1, 1), width=0)
+            baseline = rect.y0 + (rect.height + size * 0.7) / 2
+            page.insert_text((rect.x0, baseline), text, fontname=FONT_NAME, fontsize=size, color=INK)
+            _paste_original(page, src, close, rect.x0 + w + 2, size, baseline)
+            return True
+    return False
+
+
+
+def _fill_line(page: pymupdf.Page, rect: pymupdf.Rect, line: str, text: str, align: str, src: pymupdf.Document) -> bool:
+    """"○○ 지자체 귀하" 줄: ○○ 만 지우고 값을 쓴다. 뒤 글자는 원본 글자(글꼴 · 굵기 그대로)를 옮겨 붙인다"""
+    if not line.startswith("{}"):
+        return False
+    fixed = line.replace("{}", " ").split()
+    words = page.get_text("words", clip=rect)
+    ph = [w for w in words if w[4] not in fixed]
+    fx = [w for w in words if w[4] in fixed]
+    if not ph or not fx or max(w[2] for w in ph) > min(w[0] for w in fx):
+        return False
+    ph_r = pymupdf.Rect(min(w[0] for w in ph), min(w[1] for w in ph), max(w[2] for w in ph), max(w[3] for w in ph))
+    fx_r = pymupdf.Rect(min(w[0] for w in fx), min(w[1] for w in fx), max(w[2] for w in fx), max(w[3] for w in fx))
+    spans = [s for b in page.get_text("dict", clip=fx_r)["blocks"] for l in b.get("lines", []) for s in l["spans"] if s["text"].strip()]
+    if not spans:
+        return False
+    baseline, orig = spans[0]["origin"][1], spans[0]["size"]
+    gap = max(fx_r.x0 - ph_r.x1, orig * 0.3)
+    for size in [s for s in OVERLAY_SIZES if s <= orig + 0.5 and s >= 7]:
+        w = _font().text_length(text, fontsize=size)
+        if align == "right" and fx_r.x0 - gap - w >= rect.x0:
+            _cover_words(page, ph_r + (-0.5, -0.5, 0.5, 0.5))
+            page.insert_text((fx_r.x0 - gap - w, baseline), text, fontname=FONT_NAME, fontsize=size, color=INK)
+            return True
+        dx = ph_r.x0 + w + gap - fx_r.x0
+        if fx_r.x1 + dx <= rect.x1:
+            _cover_words(page, ph_r + (-0.5, -0.5, 0.5, 0.5))
+            if dx > 0:
+                _cover_words(page, fx_r + (-0.5, -0.5, 0.5, 0.5))
+            page.insert_text((ph_r.x0, baseline), text, fontname=FONT_NAME, fontsize=size, color=INK)
+            if dx > 0:
+                page.show_pdf_page(fx_r + (dx, 0, dx, 0), src, page.number, clip=fx_r)
+            return True
+    return False
+
+
 def render_overlay(pdf: Path | bytes, title: str, rows: list[tuple[dict, str]]) -> bytes:
     doc = pymupdf.open(stream=pdf, filetype="pdf") if isinstance(pdf, bytes) else pymupdf.open(pdf)
     fonted: set[int] = set()
     leftovers: list[tuple[dict, str]] = []
+    src = pymupdf.open(stream=pdf, filetype="pdf") if isinstance(pdf, bytes) else pymupdf.open(pdf)  # 옮겨 붙일 원본 글자
     for spec, value in rows:
         text = value.strip()
         if spec["value_source"] not in WRITABLE or not text:
@@ -590,7 +794,17 @@ def render_overlay(pdf: Path | bytes, title: str, rows: list[tuple[dict, str]]) 
             if not _fill_checkbox(page, pymupdf.Rect(box["rect"]), text, options, box.get("marks"), box.get("circles")):
                 leftovers.append((spec, text))
             continue
-        if box.get("cover"):  # 칸 안 예시 글자(000000-0000000, ○○)를 지우고 쓴다
+        if box.get("write_as") and text in box["write_as"]:  # 고른 선택지를 양식에 쓰는 모양 ("① 학자금" → "①")
+            text = box["write_as"][text]
+        if box.get("cells") and _fill_cells(page, box["cells"], _cell_chars(spec, text) or []):
+            continue
+        if box.get("line"):  # "○○ 지자체(운영기관장) 귀하" → "서울특별시 강남구 지자체(…) 귀하" (뒤 글자는 원본 그대로)
+            if _fill_line(page, pymupdf.Rect(box["rect"]), box["line"], text, box.get("align", "left"), src):
+                continue
+            text = box["line"].replace("{}", text)
+            _cover_words(page, rect)
+            template = ""
+        elif box.get("cover"):  # 칸 안 예시 글자(000000-0000000, ○○)를 지우고 쓴다
             _cover_words(page, rect)
             template = ""
         flat = re.sub(r"\s", "", template)
@@ -599,7 +813,7 @@ def render_overlay(pdf: Path | bytes, title: str, rows: list[tuple[dict, str]]) 
                 continue
         if spec.get("input_type") == "phone" and _PHONE_TEMPLATE.match(flat) and _fill_phone_parens(page, rect, text, OVERLAY_SIZES[1]):
             continue
-        if spec.get("input_type") in ("phone", "account") and _DASH_TEMPLATE.match(flat):
+        if spec.get("input_type") in ("phone", "account", "id_number") and _DASH_TEMPLATE.match(flat):
             if any(_fill_dashes(page, rect, text, size) for size in OVERLAY_SIZES[1:]):
                 continue
         is_date = box.get("how") == "date_line" or (template and all(u in template for u in ("년", "월", "일")))
@@ -611,7 +825,7 @@ def render_overlay(pdf: Path | bytes, title: str, rows: list[tuple[dict, str]]) 
             _cover_words(page, rect)
             if _fill_box(page, rect, f"{whole.group(1)}년 {int(whole.group(2))}월 {int(whole.group(3))}일"):
                 continue
-        if "(" in template and ")" in template and _fill_parens(page, rect, text):
+        if "(" in template and ")" in template and _fill_parens(page, rect, text, src):
             continue
         if template and _fill_suffix(page, rect, text, template):
             continue
@@ -623,7 +837,10 @@ def render_overlay(pdf: Path | bytes, title: str, rows: list[tuple[dict, str]]) 
             template = ""
         if template:  # 안내 글자를 덮지 않게 빈 곳에
             rect = _free_part(page, rect)
-        if not _fill_box(page, rect, text, box.get("align", "left")):
+        align = box.get("align", "left")
+        whole_box = pymupdf.Rect(box["rect"]) + (0.6, 0, -0.6, 0)  # 줄여 쓸 때는 칸 끝까지
+        if not (_fill_box(page, rect, text, align, tiny=False) or _fill_past_paren(page, rect, text, src)
+                or _fill_tight(page, whole_box if not template else rect, text, align) or _fill_box(page, rect, text, align)):
             _fill_box(page, rect, SEE_ATTACHMENT)
             leftovers.append((spec, text))
     if leftovers:

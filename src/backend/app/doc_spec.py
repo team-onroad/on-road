@@ -34,7 +34,8 @@ def _field(**kw) -> dict:
         "example": None, "outline": None, "multiline": False, "essay": False, "required": None,
         "input_type": "text", "value_source": "user", "profile_key": None,
         "box": None,  # 원본 양식에서 값을 쓸 자리 (정책 신청서만, formguide/layout.py)
-        "options": None,  # 체크박스 칸 선택지 (원본 양식의 "[ ]선택지")
+        "options": None,  # 고르는 칸 선택지 (체크박스의 "[ ]선택지" · 성별처럼 정해진 말 중에서 고르는 글 칸)
+        "multiple": False,  # 여러 개를 고를 수 있는 칸 (고른 값은 ", " 로 잇는다)
     }
     base.update(kw)
     if base["value_source"] not in WRITABLE:
@@ -155,8 +156,9 @@ HELP_GUIDE = {
     "예금주": "통장 주인 이름을 적어요. 통장 첫 장에 적힌 이름 그대로.",
 }
 HELP_EXAMPLE = {
-    "세대주와의 관계": "본인, 자녀, 배우자", "신청인과의 관계": "모, 형제, 배우자", "수급권자와의 관계": "모, 자녀",
-    "청약자와의 관계": "모, 자녀", "가구원 수": "3", "직업": "학생, 회사원, 무직",
+    # 칸 하나에 쓰는 값 하나 (여러 개를 늘어놓으면 칸에 그대로 쓰게 된다)
+    "세대주와의 관계": "자녀", "신청인과의 관계": "모", "수급권자와의 관계": "자녀",
+    "청약자와의 관계": "자녀", "가구원 수": "3", "직업": "학생",
     "생년월일": "2005.03.15", "휴대전화": "010-1234-5678", "연락처": "010-1234-5678",
 }
 
@@ -209,7 +211,8 @@ def from_form_spec(spec) -> list[dict]:
             multiline=essay, essay=essay, required=f.required, input_type="account" if is_account else f.input_type,
             value_source=source,
             profile_key=f.profile_key if source == "profile" else None, box=f.box,
-            options=(f.box or {}).get("options") if f.input_type == "checkbox" else None,
+            options=(f.box or {}).get("options") if f.input_type == "checkbox" else (f.box or {}).get("choices"),
+            multiple=bool((f.box or {}).get("multi")) and f.input_type == "checkbox",
         ))
     return fields
 
@@ -264,6 +267,9 @@ def profile_value(profile_key: str | None, name: str, birth_date: date, region: 
         return format_phone(phone) if phone else None
     if profile_key == "region":
         return region
+    if profile_key == "age":  # 오늘 기준 만 나이
+        today = date.today()
+        return str(today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day)))
     return None
 
 

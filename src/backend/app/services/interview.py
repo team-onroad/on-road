@@ -291,7 +291,7 @@ def _question(row: DocumentField, spec: dict, pending: bool, confirm_text: str |
         text += f" {example}"
     return Question(
         field_id=row.field_id, label=spec["label"], text=text, input_type=spec.get("input_type", "text"),
-        options=options, items=w.confirm_items(spec), items_easy=w.confirm_items_easy(spec), current_value=value or None, awaiting_confirm=confirm,
+        options=options, multiple=bool(spec.get("multiple")), items=w.confirm_items(spec), items_easy=w.confirm_items_easy(spec), current_value=value or None, awaiting_confirm=confirm,
         can_skip=can_skip,
     )
 
@@ -317,8 +317,88 @@ def _ko_number(word: str) -> int | None:
     return total + cur if word else None
 
 
+_TAIL_IYO_RE = re.compile(r"(이요|이에요|이예요|입니다|이고)[.!~]*$")
+
+
+_NATIVE_TENS = {"열": 10, "스물": 20, "스무": 20, "서른": 30, "마흔": 40, "쉰": 50, "예순": 60, "일흔": 70, "여든": 80, "아흔": 90}
+_NATIVE_ONES = {"하나": 1, "한": 1, "둘": 2, "두": 2, "셋": 3, "세": 3, "넷": 4, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7,
+                "여덟": 8, "아홉": 9}
+_AMOUNT_TAIL_RE = re.compile(r"(원|명|세|살|개월|년|평|㎡)?(이요|이에요|예요|에요|입니다|이고|요|정도|쯤|가량)?[.!~]*$")
+
+
+def _ko_amount(text: str) -> int | None:
+    """말로 한 수: '오만원' → 50000, '15만 원' → 150000, '1만5천원' → 15000, '백오십만' → 1500000, '스물다섯 살' → 25.
+    모르면 None"""
+    t = re.sub(r"[\s,]", "", text)
+    t = _AMOUNT_TAIL_RE.sub("", t) if t else t
+    t = re.sub(r"(원|명|세|살|개월|평)$", "", t)
+    if not t:
+        return None
+    if t.isdigit():
+        return int(t)
+    # 고유어 (나이 · 사람 수): 스물다섯
+    for word, tens in sorted(_NATIVE_TENS.items(), key=lambda x: -len(x[0])):
+        if t.startswith(word):
+            rest = t[len(word):]
+            if not rest:
+                return tens
+            if rest in _NATIVE_ONES:
+                return tens + _NATIVE_ONES[rest]
+            return None
+    if t in _NATIVE_ONES:
+        return _NATIVE_ONES[t]
+    # 한자어 · 숫자 섞인 금액: 억 · 만 단위로 나눠서
+    total = 0
+    for unit, mul in (("억", 100_000_000), ("만", 10_000)):
+        if unit in t:
+            head, t = t.split(unit, 1)
+            n = _mixed_number(head) if head else 1
+            if n is None:
+                return None
+            total += n * mul
+    if t:
+        n = _mixed_number(t)
+        if n is None:
+            return None
+        total += n
+    return total
+
+
+def _mixed_number(word: str) -> int | None:
+    """만 아래 수: '5천', '오천삼백', '1500', '천' (숫자와 한글 숫자가 섞여도)"""
+    if word.isdigit():
+        return int(word)
+    total, cur = 0, 0
+    i = 0
+    while i < len(word):
+        ch = word[i]
+        if ch.isdigit():
+            j = i
+            while j < len(word) and word[j].isdigit():
+                j += 1
+            cur = int(word[i:j])
+            i = j
+            continue
+        if ch in _KO_DIGIT:
+            cur = _KO_DIGIT[ch]
+        elif ch in _KO_UNIT:
+            total += (cur or 1) * _KO_UNIT[ch]
+            cur = 0
+        else:
+            return None
+        i += 1
+    return total + cur
+
+
 def _spoken_digits(text: str) -> str:
-    """'공일공 일이삼사 오육칠팔' → 01012345678 (한 글자씩 읽은 번호만)"""
+    """'공일공 일이삼사 오육칠팔' → 01012345678 (한 글자씩 읽은 번호만).
+    끝 덩이가 다섯 글자인데 '이요'로 끝나면 '이'는 말끝이다 ('사오육칠이요' → 4567)"""
+    groups = [g for g in re.split(r"[\s\-.,에]+", text.strip()) if g]
+    if groups:
+        last = re.sub(r"[요.!~]+$", "", groups[-1])
+        if _TAIL_IYO_RE.search(groups[-1]) and len(last) == 5 and all(c in _KO_DIGIT for c in last):
+            text = text.rstrip(" .!~")
+            text = text[: text.rfind(groups[-1])] + last[:-1]
     chars = [c for c in text if not c.isspace() and c not in "-."]
     run = "".join(str(_KO_DIGIT[c]) for c in chars if c in _KO_DIGIT)
     return run if len(run) >= 9 and len(run) >= len(chars) - 3 else ""
@@ -327,13 +407,28 @@ def _spoken_digits(text: str) -> str:
 _DATE_PART_RE = re.compile(r"([0-9]+|[공영일이삼사오육륙칠팔구십백천]+)\s*(년|월|일)")
 
 
+def _relative_year(text: str, today: date) -> int | None:
+    """'내년 2월 28일' 처럼 해를 말로 한 날짜"""
+    flat = text.replace(" ", "")
+    if "내년" in flat or "다음해" in flat:
+        return today.year + 1
+    if "작년" in flat or "지난해" in flat:
+        return today.year - 1
+    if "올해" in flat or "금년" in flat:
+        return today.year
+    return None
+
+
 def _spoken_date(text: str, today: date) -> str | None:
-    """'2006년 3월 5일', '06년 3월 5일', '3월 5일 2006년', '이천육년 삼월 오일', '06.3.5' → 2006.03.05"""
+    """'2006년 3월 5일', '06년 3월 5일', '3월 5일 2006년', '이천육년 삼월 오일', '06.3.5', '내년 2월 28일' → 날짜"""
     parts: dict[str, int] = {}
     for num, unit in _DATE_PART_RE.findall(text):
         n = _ko_number(num)
         if n is not None and unit not in parts:
             parts[unit] = n
+    rel = _relative_year(text, today)
+    if rel is not None and "년" not in parts:
+        parts["년"] = rel
     if len(parts) < 3:
         nums = _DIGITS_RE.findall(text)
         if len(nums) == 3 and len(nums[0]) == 2:  # 06.3.5
@@ -379,6 +474,9 @@ def _partial_date(text: str, base: str | None, today: date) -> str | None:
         n = _ko_number(num)
         if n is not None and unit not in parts:
             parts[unit] = n
+    rel = _relative_year(text, today)
+    if rel is not None and "년" not in parts:
+        parts["년"] = rel
     if not parts:
         nums = _DIGITS_RE.findall(text)
         if len(nums) == 2 and all(len(x) <= 2 for x in nums):  # "2.1", "2/1"
@@ -396,6 +494,53 @@ def _partial_date(text: str, base: str | None, today: date) -> str | None:
         return date(merged["년"], merged["월"], merged["일"]).strftime("%Y.%m.%d")
     except ValueError:
         return None
+
+
+_CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
+# 선택지와 다르게 말하는 같은 뜻 (말 → 선택지 안의 말)
+_OPTION_SYNONYMS = (("이메일", "e-mail"), ("메일", "e-mail"), ("문자메세지", "sms"), ("카톡", "기타"), ("아니요", "아니오"),
+                    ("아뇨", "아니오"), ("우편으로", "서면"))
+_ORDINAL = {"첫": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6}
+_PARTICLE_TAIL_RE = re.compile(r"(으로|로|이랑|랑|하고|과|와|이요|요|이에요|예요|에요|을|를|은|는|이|가|도|만|할게|할래|받을게|신청)+$")
+
+
+def _option_key(option: str) -> str:
+    """선택지를 맞춰 볼 말: 앞 번호(①) · 괄호 설명을 뺀다 ("① 학자금" → 학자금, "자립준비(보호종료)청년" → 자립준비청년)"""
+    return _flat(re.sub(r"\([^)]*\)", "", option.lstrip(_CIRCLED + " ")))
+
+
+def _pick_options(options: list[str], answer: str) -> list[str]:
+    """말에서 고른 선택지 (양식 순서). 선택지 전체 · 괄호 뺀 이름 · 앞 두 글자 이상 줄인 말 · 번호("2번", "②")로 찾는다"""
+    flat = _flat(answer).lower()
+    for said, same in _OPTION_SYNONYMS:  # "이메일" → 전자우편(E-mail), "아니요" → 아니오
+        if said in flat:
+            flat = flat.replace(said, same)
+    if "네" in options and "예" not in options and re.fullmatch(r"예[요.!]*", flat):
+        flat = "네"
+    if "예" in options and "네" not in options and re.fullmatch(r"네[요.!]*", flat):
+        flat = "예"
+
+    def hit(o: str) -> bool:
+        inner = [_flat(x).lower() for x in re.findall(r"\(([^)]*)\)", o)]
+        return (_flat(o).lower() in flat or (len(_option_key(o)) >= 2 and _option_key(o).lower() in flat)
+                or any(len(x) >= 2 and x in flat for x in inner))
+
+    chosen = [o for o in options if hit(o)]
+    # "생계랑 주거급여요" → 생계급여 · 주거급여, "문자로 받을게요" → 문자메시지서비스(SMS):
+    # 말의 낱말이 한 선택지의 앞부분일 때만 (두 선택지에 걸리면 고르지 않는다)
+    words = [_PARTICLE_TAIL_RE.sub("", x) for x in re.split(r"[\s,]+", answer.strip()) if x]
+    for word in (w for w in words if len(w) >= 2):
+        hits = [o for o in options if _option_key(o).startswith(_flat(word))]
+        if len(hits) == 1 and hits[0] not in chosen:
+            chosen.append(hits[0])
+    if not chosen and all(o[:1] in _CIRCLED for o in options):  # 번호로 고르는 칸: "2번", "두 번째", "②"
+        nums = [_CIRCLED.index(c) + 1 for c in answer if c in _CIRCLED]
+        nums += [int(n) for n in re.findall(r"(\d+)\s*번", answer)]
+        nums += [v for k, v in _ORDINAL.items() if re.search(rf"{k}\s*번\s*째", answer)]
+        chosen = [options[n - 1] for n in dict.fromkeys(nums) if 1 <= n <= len(options)]
+    # 긴 선택지가 짧은 선택지를 품으면 긴 것만 (예: "기타" vs "기타사유")
+    chosen = [o for o in chosen if not any(o != c and _flat(o) in _flat(c) for c in chosen)]
+    return [o for o in options if o in chosen]
 
 
 def _normalize(spec: dict, answer: str, today: date, current: str | None = None) -> tuple[str | None, str | None]:
@@ -421,11 +566,11 @@ def _normalize_raw(spec: dict, answer: str, today: date, current: str | None = N
             return options[0] if options else "확인", None
         return None, "유의사항을 읽고 '확인'이라고 해 주세요. 궁금한 항목이 있으면 물어봐도 돼요."
     if options:
-        chosen = [o for o in options if _flat(o) in flat]
-        # 긴 선택지가 짧은 선택지를 품으면 긴 것만 (예: "기타" vs "기타사유")
-        chosen = [o for o in chosen if not any(o != c and _flat(o) in _flat(c) for c in chosen)]
+        chosen = _pick_options(options, answer)
         if not chosen:
             return None, f"선택지 중에서 골라 주세요: {', '.join(options)}"
+        if len(chosen) > 1 and not spec.get("multiple"):
+            return None, f"하나만 골라 주세요: {', '.join(chosen)}"
         return ", ".join(chosen), None
     kind = spec.get("input_type")
     if kind == "date":
@@ -453,6 +598,13 @@ def _normalize_raw(spec: dict, answer: str, today: date, current: str | None = N
             kept = re.sub(r"[^\d-]", "", answer).strip("-")
             return (kept if "".join(_DIGITS_RE.findall(kept)) == digits else digits), None
         return None, "계좌번호를 다시 알려 주세요. 숫자 10~16자리예요. (예: 123-456-789012)"
+    if kind == "number":
+        n = _ko_amount(answer)
+        if n is not None:
+            return str(n), None
+        if not w._NUMBER_RE.match(answer.strip()):
+            example = spec.get("example") or "500000"
+            return None, f"숫자로 알려 주세요. (예: {example})"
     if kind == "phone":
         digits = "".join(_DIGITS_RE.findall(answer)) or _spoken_digits(answer)
         if 9 <= len(digits) <= 11 and digits.startswith("0"):
@@ -460,6 +612,10 @@ def _normalize_raw(spec: dict, answer: str, today: date, current: str | None = N
 
             return format_phone(digits) if len(digits) >= 10 else f"{digits[:2]}-{digits[2:5]}-{digits[5:]}", None
         return None, "전화번호를 다시 알려 주세요. (예: 010-1234-5678)"
+    # 관계 칸에 "제가 세대주예요", "저예요", "나" → 본인
+    if "관계" in _flat(spec.get("label") or "") and re.fullmatch(
+            r"(제가|내가|저|나|본인)(가|이)?(세대주|신청인|신청자|수급권자|청약자)?(이에요|예요|에요|입니다|이요|요|야|임)?[.!~]*", flat):
+        return "본인", None
     # 이름·주소·이메일·등록번호는 형식을 보고 답만 뽑는다. 못 찾으면 다시 묻는다 (아무 말이나 적지 않음)
     value, kind = answer_extract.extract(spec, answer)
     if value is None:

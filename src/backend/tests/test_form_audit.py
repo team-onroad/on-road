@@ -91,9 +91,14 @@ def test_value_goes_above_printed_hint():
 
 
 def test_no_mid_word_break_for_names_and_numbers():
-    """좁은 칸의 띄어쓰기 없는 값은 한 줄로 (글자 중간 줄바꿈 X)"""
+    """좁은 칸의 띄어쓰기 없는 값은 글자 중간에서 줄을 바꾸지 않는다.
+    좁고 높은 칸의 전화번호는 아주 작게 한 줄 대신 "-" 에서 두 줄로 (덩이가 잘리지 않게, 읽을 수 있는 크기로)"""
     spec, out = _render("welfare-apply", {"family1_phone": "010-1234-5678", "family1_name": "남궁민수"})
-    assert "010-1234-5678" in _words(out[0], _box(spec, "family1_phone")["rect"])
+    lines = _words(out[0], _box(spec, "family1_phone")["rect"])
+    assert lines == ["010-1234-", "5678"] or "010-1234-5678" in lines
+    sizes = [s["size"] for b in out[0].get_text("dict", clip=_box(spec, "family1_phone")["rect"])["blocks"]
+             for ln in b.get("lines", []) for s in ln["spans"] if "5678" in s["text"]]
+    assert sizes and min(sizes) >= 7
     assert "남궁민수" in _words(out[0], _box(spec, "family1_name")["rect"])
 
 

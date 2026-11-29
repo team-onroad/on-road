@@ -80,7 +80,7 @@
    "input_type": "text",
    "value_source": "user",
    "required": true,
-   "guide": "성별을 적어요.",
+   "guide": "성별을 골라요.",
    "at": {
     "rect": [
      241,
@@ -89,10 +89,14 @@
      169
     ]
    },
-   "example": "여"
+   "choices": [
+    "남",
+    "여"
+   ]
   },
   {
-   "id": "birth_date", "example": "2005.01.01",
+   "id": "birth_date",
+   "example": "2005.01.01",
    "label": "생년월일",
    "input_type": "date",
    "value_source": "profile",
@@ -250,7 +254,8 @@
    "at": {
     "choices": "□후원금",
     "rows_below": 18
-   }
+   },
+   "multi": true
   },
   {
    "id": "tuition_funding_other",
@@ -388,7 +393,8 @@
    }
   },
   {
-   "id": "certificate_issue_date", "example": "2022.05.01",
+   "id": "certificate_issue_date",
+   "example": "2022.05.01",
    "label": "발급날짜",
    "section": "현재 상황 > 자격증",
    "input_type": "date",
@@ -466,7 +472,8 @@
    "at": {
     "choices": "□중앙정부#1",
     "rows_below": 13
-   }
+   },
+   "multi": true
   },
   {
    "id": "academy_funding_other",
@@ -490,9 +497,9 @@
    "at": {
     "rect": [
      188,
-     516,
+     515.3,
      250,
-     528
+     528.2
     ]
    }
   },
@@ -563,7 +570,8 @@
    "at": {
     "choices": "□중앙정부#2",
     "rows_below": 13
-   }
+   },
+   "multi": true
   },
   {
    "id": "training_funding_other",

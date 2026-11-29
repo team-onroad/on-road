@@ -245,6 +245,7 @@
         ],
         "how": "table_right",
         "template_text": null,
+        "same_as": "child_name",
         "found_by": "layout_spec"
       }
     },

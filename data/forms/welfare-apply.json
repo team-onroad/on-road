@@ -147,9 +147,9 @@
           185.2,
           208.8,
           388.5,
-          222.0
+          230.5
         ],
-        "how": "text_right",
+        "how": "table_right",
         "template_text": null,
         "found_by": "layout_spec"
       }
@@ -2278,6 +2278,7 @@
             79.9
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -2420,6 +2421,7 @@
             156.1
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -2484,6 +2486,7 @@
             166.4
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -2923,6 +2926,7 @@
             262.3
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -2962,6 +2966,7 @@
             274.9
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -3011,6 +3016,7 @@
             287.2
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -3055,6 +3061,7 @@
             297.6
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -3094,6 +3101,7 @@
             309.7
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -3138,6 +3146,7 @@
             321.1
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -3182,6 +3191,7 @@
             331.4
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -3246,6 +3256,7 @@
             341.9
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -3285,6 +3296,7 @@
             352.3
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -3359,6 +3371,7 @@
             398.6
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -3452,6 +3465,7 @@
             437.8
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },
@@ -3662,11 +3676,11 @@
       "evidence": "유선전화 전화번호",
       "sensitive": false,
       "box": {
-        "page": 1,
+        "page": 0,
         "rect": [
-          313.0,
-          486.9,
-          350.8,
+          312.5,
+          486.5,
+          351.5,
           499.0
         ],
         "how": "table_right",

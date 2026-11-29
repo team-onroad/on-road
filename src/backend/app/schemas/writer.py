@@ -173,6 +173,7 @@ class DocField(BaseModel):
     required: bool | None
     input_type: str
     options: list[str] | None  # 체크박스 칸 선택지. 앱은 고르게 하고 고른 것을 value 로 보낸다 (여러 개는 ", ")
+    multiple: bool = False  # 여러 개를 고를 수 있는 칸 (false 면 하나만)
     items: list[str] | None = None  # 유의사항 확인 칸: 읽고 하나씩 체크할 항목 전문 (다 체크하면 value "확인")
     # items 와 같은 순서의 쉬운 정리: {"title": "내 정보 조회", "lines": ["...", "**5년 보관** 후 파기"]}. **굵게**
     # 앱은 이걸 먼저 보여 주고 '원문 보기'를 누르면 items 의 같은 번호 원문을 편다. 없으면 null (원문만)
@@ -252,6 +253,7 @@ class Question(BaseModel):
     text: str  # 앱이 말풍선으로 보여 줄 질문
     input_type: str
     options: list[str] | None  # 체크박스면 선택지 버튼
+    multiple: bool = False  # 여러 개를 고를 수 있는 칸
     items: list[str] | None = None  # 유의사항 확인: 항목 전문. 앱은 항목마다 체크박스, 다 체크하면 "확인"을 보낸다
     items_easy: list[NoticeEasy] | None = None  # DocField.items_easy 와 같다
     current_value: str | None  # 미리 채운 값·AI 초안 (확인 질문일 때)

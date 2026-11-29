@@ -103,8 +103,12 @@
    "required": false,
    "guide": "주민등록 주소와 실제 사는 곳이 다르면 사는 곳 주소를 적어요.",
    "at": {
-    "right_of": "주소1):",
-    "to_in_row": ")"
+    "rect": [
+     185.2,
+     208.8,
+     388.5,
+     230.5
+    ]
    }
   },
   {
@@ -1570,7 +1574,8 @@
      "임차9": "임차",
      "기타10)": "기타"
     }
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_education",
@@ -1629,7 +1634,8 @@
     "names": {
      "양육수당(대상자 이름": "양육수당"
     }
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_infant2_name",
@@ -1662,7 +1668,8 @@
      "종일제 아이돌봄서비스(대상자 이름": "종일제 아이돌봄서비스",
      "시간제 아이돌봄서비스(대상자 이름": "시간제 아이돌봄서비스"
     }
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_infant3_name_fullday",
@@ -1904,7 +1911,8 @@
      "청소년특별지원(": "청소년특별지원",
      "연장신청)": "연장신청"
     }
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_senior",
@@ -1920,7 +1928,8 @@
      "기초연금(": "기초연금",
      "배우자 동시 신청)": "배우자 동시 신청"
     }
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_disabled1",
@@ -1936,7 +1945,8 @@
      "장애인연금(": "장애인연금",
      "차상위 부가급여)": "차상위 부가급여"
     }
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_disabled2",
@@ -1948,7 +1958,8 @@
    "at": {
     "page": 1,
     "choices": "[]장애아가족"
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_single_parent",
@@ -1960,7 +1971,8 @@
    "at": {
     "page": 1,
     "choices": "[]한부모가족지원"
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_other1",
@@ -1972,7 +1984,8 @@
    "at": {
     "page": 1,
     "choices": "[]차상위계층확인"
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_other2",
@@ -1987,7 +2000,8 @@
     "names": {
      "타법 의료급여11": "타법 의료급여"
     }
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_other2_medical",
@@ -2016,7 +2030,8 @@
    "at": {
     "page": 1,
     "choices": "[]개발제한구역"
-   }
+   },
+   "multi": true
   },
   {
    "id": "benefit_other4",
@@ -2028,7 +2043,8 @@
    "at": {
     "page": 1,
     "choices": "[]다문화가족"
-   }
+   },
+   "multi": true
   },
   {
    "id": "discount_qualification",
@@ -2045,7 +2061,8 @@
      "기초생활보장수급자(": "기초생활보장수급자",
      "교육)": "교육"
     }
-   }
+   },
+   "multi": true
   },
   {
    "id": "discount_all",
@@ -2073,7 +2090,8 @@
     "page": 1,
     "choices": "[]전기요금",
     "rows_below": 14
-   }
+   },
+   "multi": true
   },
   {
    "id": "electric_customer_number",
@@ -2199,11 +2217,10 @@
    "required": false,
    "guide": "집 전화번호를 적어요.",
    "at": {
-    "page": 1,
     "rect": [
-     313.0,
-     486.9,
-     350.8,
+     312.5,
+     486.5,
+     351.5,
      499.0
     ]
    }

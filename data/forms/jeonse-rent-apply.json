@@ -279,6 +279,7 @@
             207.3
           ]
         },
+        "multi": true,
         "found_by": "layout_spec"
       }
     },

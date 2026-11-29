@@ -340,6 +340,74 @@ def _rect(pg: Page, at: dict) -> tuple[list[float], dict]:
     raise KeyError(f"모르는 at: {at}")
 
 
+CELL_TYPES = ("id_number", "phone", "date", "account", "number")
+
+
+def _cells(page: pymupdf.Page, rect: list[float]) -> list[list[float]] | None:
+    """칸 안에 작은 네모가 줄지어 있으면 (주민등록번호 □□□□□□-□□□□□□□ · 날짜 □□□□년) 그 네모들.
+    위 → 아래, 왼 → 오른 순서. 네모가 4개 미만이면 None"""
+    area = pymupdf.Rect(rect) + (-3, -3, 3, 3)
+    found: list[pymupdf.Rect] = []
+    for d in page.get_drawings():
+        r = d["rect"]
+        if not (6 <= r.width <= 30 and 6 <= r.height <= 30) or not area.contains(r):
+            continue
+        if any(abs(r.x0 - q.x0) < 1.5 and abs(r.y0 - q.y0) < 1.5 for q in found):
+            continue
+        found.append(pymupdf.Rect(r))
+    if len(found) < 4:
+        return _cells_from_lines(page, area)
+    # 크기가 고른 네모만 (칸 테두리 · 큰 상자는 빼고)
+    hs = sorted(r.height for r in found)
+    mid = hs[len(hs) // 2]
+    found = [r for r in found if abs(r.height - mid) < 3]
+    rows: list[list[pymupdf.Rect]] = []
+    for r in sorted(found, key=lambda r: (r.y0, r.x0)):
+        row = next((w for w in rows if abs(w[0].y0 - r.y0) < 3), None)
+        (row.append(r) if row is not None else rows.append([r]))
+    ordered = [r for row in rows for r in sorted(row, key=lambda r: r.x0)]
+    return [[round(v, 1) for v in (r.x0, r.y0, r.x1, r.y1)] for r in ordered] if len(ordered) >= 4 else None
+
+
+def _pairs(vals: list[float]) -> list[tuple[float, float]]:
+    """정렬한 선 위치에서 칸 하나의 양 끝 짝 (간격 8~30pt). 칸 사이 틈(3pt 안팎)은 건너뛴다"""
+    out, i = [], 0
+    while i < len(vals) - 1:
+        if 8 <= vals[i + 1] - vals[i] <= 30:
+            out.append((vals[i], vals[i + 1]))
+            i += 2
+        else:
+            i += 1
+    return out
+
+
+def _cluster(vals: list[float], tol: float = 0.6) -> list[float]:
+    out: list[float] = []
+    for v in sorted(vals):
+        if not out or v - out[-1] > tol:
+            out.append(v)
+    return out
+
+
+def _cells_from_lines(page: pymupdf.Page, area: pymupdf.Rect) -> list[list[float]] | None:
+    """점선으로 그린 네모 칸 (네모 하나가 짧은 선 여러 개): 가로선으로 줄을, 그 줄의 세로선으로 칸을 찾는다"""
+    V, H = [], []
+    for d in page.get_drawings():
+        for it in d["items"]:
+            if it[0] != "l" or not (area.contains(it[1]) and area.contains(it[2])):
+                continue
+            a, b = it[1], it[2]
+            if abs(a.x - b.x) < 0.3:
+                V.append((a.x, min(a.y, b.y), max(a.y, b.y)))
+            elif abs(a.y - b.y) < 0.3:
+                H.append(a.y)
+    cells = []
+    for top, bot in _pairs(_cluster(H)):
+        xs = _cluster([x for x, y0, y1 in V if y1 > top + 1 and y0 < bot - 1])
+        cells += [[round(x0, 1), round(top, 1), round(x1, 1), round(bot, 1)] for x0, x1 in _pairs(xs)]
+    return cells if len(cells) >= 4 else None
+
+
 FIELD_KEYS = ("id", "label", "section", "input_type", "value_source", "profile_key", "required", "guide", "example",
               "evidence", "sensitive")
 
@@ -383,6 +451,14 @@ def build(form_id: str) -> dict:
                 box["cover"] = True
             if lf.get("align"):
                 box["align"] = lf["align"]
+            # 여러 개 고르는 체크 칸 · 정해진 말 중에서 고르는 글 칸 · 양식에 쓰는 모양 · 같은 서류의 다른 칸 값 그대로
+            for k in ("multi", "choices", "write_as", "same_as", "line"):
+                if lf.get(k) is not None:
+                    box[k] = lf[k]
+            if f["input_type"] in CELL_TYPES and lf.get("cells", True):
+                cells = _cells(doc[pg.i], rect)
+                if cells:
+                    box["cells"] = cells
             if box.get("options"):  # 선택지 이름에 쉼표가 있으면 여러 개 고른 값("가, 나")과 헷갈린다 → 가운뎃점
                 fix = lambda o: re.sub(r",\s*", "·", o)  # noqa: E731
                 box["options"] = [fix(o) for o in box["options"]]

@@ -140,7 +140,8 @@ def _clean(segments: list[dict]) -> list[dict]:
 
 
 def _writable(spec: dict) -> bool:
-    return spec["value_source"] in doc_spec.WRITABLE
+    """앱에서 쓰는 칸. 같은 서류의 다른 칸 값을 그대로 옮겨 쓰는 칸(same_as: 본문 "아동( )" 등)은 묻지 않는다"""
+    return spec["value_source"] in doc_spec.WRITABLE and not (spec.get("box") or {}).get("same_as")
 
 
 def _date_parts(text: str) -> tuple[int, int, int] | None:
@@ -206,6 +207,8 @@ def _field_warnings(spec: dict, value: str) -> list[str]:
     options = spec.get("options")
     if text and options and any(p.strip() not in options for p in text.split(",")):
         warnings.append(f"선택지 중에서 골라 주세요: {', '.join(options)}")
+    elif text and options and not spec.get("multiple") and len([p for p in text.split(",") if p.strip()]) > 1:
+        warnings.append(f"하나만 골라 주세요: {', '.join(options)}")
     elif text and not options and spec["input_type"] not in ("date", "phone", "account", "checkbox", "number"):
         # 이름 · 주소 · 이메일 형식, 아무렇게나 친 글자, 너무 짧은 글 칸 (answer_extract.problem)
         from app import answer_extract
@@ -246,6 +249,7 @@ def _to_field(row: DocumentField, spec: dict) -> DocField:
             "multiline", "essay", "required", "input_type", "value_source",
         )},
         options=spec.get("options"),
+        multiple=bool(spec.get("multiple")),
         items=confirm_items(spec),
         items_easy=confirm_items_easy(spec),
         writable=_writable(spec),
@@ -396,6 +400,19 @@ def _checklist_item(db: Session, user: User, item_id: int | None) -> ChecklistIt
     return item
 
 
+def _landlines(specs) -> set[str]:
+    """같은 묶음에 휴대전화 칸이 따로 있는 '전화(번호)' 칸 = 집 · 직장 전화. 휴대전화 번호를 가져오거나 내주지 않는다"""
+    rows = list(specs.values()) if isinstance(specs, dict) else list(specs)
+    phones = [f for f in rows if f.get("input_type") == "phone"]
+    out = set()
+    for f in phones:
+        if "휴대" in f["label"]:
+            continue
+        if any("휴대" in g["label"] and (g.get("section") or "") == (f.get("section") or "") for g in phones):
+            out.add(f["field_id"])
+    return out
+
+
 def _reusable(db: Session, user: User, exclude_id: int | None) -> dict[str, tuple[str, list[dict]]]:
     """다른 서류에서 완료한 칸: label_key → (서류 제목, segments). 최근 서류 우선"""
     q = (
@@ -407,10 +424,15 @@ def _reusable(db: Session, user: User, exclude_id: int | None) -> dict[str, tupl
     if exclude_id is not None:
         q = q.where(Document.id != exclude_id)
     out: dict[str, tuple[str, list[dict]]] = {}
+    land: dict[int, set[str]] = {}
     for doc, row in db.execute(q).all():
         spec = _specs(doc).get(row.field_id)
         key = doc_spec.reuse_key(spec) if spec is not None else None
         if key is None or not _writable(spec) or not _value(row.segments).strip():
+            continue
+        if doc.id not in land:
+            land[doc.id] = _landlines(_specs(doc))
+        if row.field_id in land[doc.id]:
             continue
         out.setdefault(key, (doc.title, row.segments))
     return out
@@ -559,8 +581,9 @@ def _get_or_create(
             db, user, source_type, source_id, title, fields, policy_id, item, context, retried=True, form_pdf=form_pdf,
         )
     reusable = _reusable(db, user, doc.id)
+    landlines = _landlines(fields)
     for i, spec in enumerate(fields):
-        segments, reused_from = _initial(spec, user, reusable)
+        segments, reused_from = _initial(spec, user, {} if spec["field_id"] in landlines else reusable)
         db.add(DocumentField(
             document_id=doc.id, field_id=spec["field_id"], sort_order=i, segments=segments, reused_from=reused_from,
         ))
@@ -569,7 +592,8 @@ def _get_or_create(
     return doc, True
 
 
-LAYOUT_KEYS = ("box", "essay", "multiline")  # 양식 검수로 바뀌는 칸 모양 (칸 이름 · 안내 · 값은 그대로)
+# 양식 검수로 바뀌는 칸 모양 · 고르는 방식 (쓴 값은 그대로)
+LAYOUT_KEYS = ("box", "essay", "multiline", "options", "multiple", "guide", "example", "value_source", "profile_key")
 
 
 def sync_layout(db: Session, doc: Document, *, add_fields: bool = True) -> bool:
@@ -586,8 +610,13 @@ def sync_layout(db: Session, doc: Document, *, add_fields: bool = True) -> bool:
     by_id = {f["field_id"]: f for f in fresh}
     changed = False
     spec = []
+    gone: set[str] = set()
     for f in doc.spec:
         g = by_id.get(f["field_id"])
+        if g is None and doc.status != "exported":
+            gone.add(f["field_id"])  # 양식 검수로 없어진 칸 (두 칸으로 나눈 칸 등)
+            changed = True
+            continue
         fix = {k: g.get(k) for k in LAYOUT_KEYS if g is not None and g.get(k) != f.get(k)}
         if fix:
             f = {**f, **fix}
@@ -602,6 +631,10 @@ def sync_layout(db: Session, doc: Document, *, add_fields: bool = True) -> bool:
             spec.append({**g, "checked": checked})
             db.add(DocumentField(document_id=doc.id, field_id=g["field_id"], sort_order=order + i, segments=[]))
         changed = True
+    if gone:
+        for r in _rows(db, doc):
+            if r.field_id in gone:
+                db.delete(r)
     if changed:
         doc.spec = spec
     return changed
@@ -613,8 +646,9 @@ def fill_from_others(db: Session, user: User, doc: Document) -> int:
     if doc.status == "exported":
         return 0
     specs = _specs(doc)
+    land = _landlines(specs)
     empty = [r for r in _rows(db, doc)
-             if not r.is_completed and not _value(r.segments).strip() and _writable(specs[r.field_id])
+             if not r.is_completed and not _value(r.segments).strip() and _writable(specs[r.field_id]) and r.field_id not in land
              and specs[r.field_id].get("input_type") != "date" and doc_spec.reuse_key(specs[r.field_id]) is not None]
     if not empty:
         return 0
@@ -634,7 +668,7 @@ def fill_from_others(db: Session, user: User, doc: Document) -> int:
 
 # ---------------- 내 정보가 바뀌면 서류 칸에도 ----------------
 
-PROFILE_KEYS = ("name", "birth_date", "region", "phone")
+PROFILE_KEYS = ("name", "birth_date", "region", "phone", "age")
 
 
 def profile_snapshot(user: User) -> dict[str, str | None]:
@@ -1081,7 +1115,14 @@ def file_rows(db: Session, doc: Document) -> list[tuple[dict, str]]:
     if sync_layout(db, doc, add_fields=False):  # 고친 칸 자리로 다시 그린다 (값은 그대로)
         db.commit()
     specs = _specs(doc)
-    return [(specs[r.field_id], _value(r.segments)) for r in _rows(db, doc)]
+    rows = _rows(db, doc)
+    values = {r.field_id: _value(r.segments) for r in rows}
+    out = []
+    for r in rows:
+        spec = specs[r.field_id]
+        same = (spec.get("box") or {}).get("same_as")
+        out.append((spec, values.get(same, "") if same else values[r.field_id]))  # 같은 서류의 다른 칸 값 그대로
+    return out
 
 
 def with_private_values(rows: list[tuple[dict, str]], private: dict[str, str]) -> list[tuple[dict, str]]:

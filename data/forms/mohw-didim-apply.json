@@ -120,9 +120,34 @@
         "page": 0,
         "rect": [
           417,
-          171,
+          170.8,
           481,
-          183
+          184.0
+        ],
+        "how": "table_right",
+        "template_text": null,
+        "found_by": "layout_spec"
+      }
+    },
+    {
+      "id": "child_postcode",
+      "label": "우편번호",
+      "section": "지원신청 아동",
+      "input_type": "text",
+      "value_source": "user",
+      "profile_key": null,
+      "required": false,
+      "guide": "주소의 우편번호 5자리를 적어요.",
+      "example": "06236",
+      "evidence": "우편번호",
+      "sensitive": false,
+      "box": {
+        "page": 0,
+        "rect": [
+          199.2,
+          187.0,
+          226.0,
+          205.0
         ],
         "how": "table_right",
         "template_text": null,
@@ -137,7 +162,7 @@
       "value_source": "user",
       "profile_key": null,
       "required": true,
-      "guide": "사는 곳 주소를 적어요 (괄호 안에는 우편번호).",
+      "guide": "사는 곳 주소를 적어요.",
       "example": null,
       "evidence": "주소",
       "sensitive": false,
@@ -384,6 +409,31 @@
       }
     },
     {
+      "id": "guardian_postcode",
+      "label": "우편번호",
+      "section": "후견인(법정대리인)",
+      "input_type": "text",
+      "value_source": "user",
+      "profile_key": null,
+      "required": false,
+      "guide": "주소의 우편번호 5자리를 적어요.",
+      "example": "06236",
+      "evidence": "우편번호",
+      "sensitive": false,
+      "box": {
+        "page": 0,
+        "rect": [
+          235.5,
+          291.0,
+          262.4,
+          303.5
+        ],
+        "how": "table_right",
+        "template_text": null,
+        "found_by": "layout_spec"
+      }
+    },
+    {
       "id": "guardian_address",
       "label": "주소",
       "section": "후견인(법정대리인)",
@@ -399,9 +449,9 @@
         "page": 0,
         "rect": [
           267.3,
-          291,
+          290.5,
           481,
-          303
+          303.7
         ],
         "how": "table_right",
         "template_text": null,
@@ -534,6 +584,31 @@
       }
     },
     {
+      "id": "carer_postcode",
+      "label": "우편번호",
+      "section": "보호자",
+      "input_type": "text",
+      "value_source": "user",
+      "profile_key": null,
+      "required": false,
+      "guide": "주소의 우편번호 5자리를 적어요.",
+      "example": "06236",
+      "evidence": "우편번호",
+      "sensitive": false,
+      "box": {
+        "page": 0,
+        "rect": [
+          235.5,
+          333.0,
+          262.4,
+          345.5
+        ],
+        "how": "table_right",
+        "template_text": null,
+        "found_by": "layout_spec"
+      }
+    },
+    {
       "id": "carer_address",
       "label": "주소",
       "section": "보호자",
@@ -549,9 +624,9 @@
         "page": 0,
         "rect": [
           267.3,
-          333,
+          332.4,
           481,
-          345
+          345.5
         ],
         "how": "table_right",
         "template_text": null,
@@ -725,9 +800,34 @@
         "page": 0,
         "rect": [
           417,
-          375,
+          374.3,
           481,
-          387
+          387.4
+        ],
+        "how": "table_right",
+        "template_text": null,
+        "found_by": "layout_spec"
+      }
+    },
+    {
+      "id": "institution_postcode",
+      "label": "우편번호",
+      "section": "보호기관(시설) 현황 (보호대상아동만)",
+      "input_type": "text",
+      "value_source": "user",
+      "profile_key": null,
+      "required": false,
+      "guide": "주소의 우편번호 5자리를 적어요.",
+      "example": "06236",
+      "evidence": "우편번호",
+      "sensitive": false,
+      "box": {
+        "page": 0,
+        "rect": [
+          199.2,
+          389.0,
+          226.0,
+          401.5
         ],
         "how": "table_right",
         "template_text": null,
@@ -750,9 +850,9 @@
         "page": 0,
         "rect": [
           230.9,
-          389,
+          388.2,
           481,
-          401
+          401.4
         ],
         "how": "table_right",
         "template_text": null,
@@ -775,9 +875,9 @@
         "page": 0,
         "rect": [
           191,
-          403,
+          402.2,
           481,
-          424
+          424.2
         ],
         "how": "table_right",
         "template_text": null,

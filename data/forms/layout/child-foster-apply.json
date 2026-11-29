@@ -37,7 +37,7 @@
     {"id": "family4_name", "label": "성명", "section": "가족관계 4", "required": false, "guide": "가족의 이름을 적어요.", "at": {"right_of": "성명#6"}},
     {"id": "family4_birth_date", "label": "생년월일", "section": "가족관계 4", "input_type": "date", "required": false, "guide": "가족의 생년월일을 적어요.", "at": {"right_of": "생년월일#6"}},
     {"id": "family4_occupation", "label": "직업", "section": "가족관계 4", "required": false, "guide": "가족의 직업을 적어요.", "at": {"right_of": "직업#6"}},
-    {"id": "foster_child_relation", "label": "위탁 아동과의 관계", "input_type": "checkbox", "guide": "맡으려는 아동과의 관계를 골라요. 친인척이면 어떤 친척인지 골라요.", "at": {"choices": "[]친인척([", "rows_below": 25, "names": {"친인척 (": "친인척", "조부모 외(관계": "조부모 외"}}},
+    {"id": "foster_child_relation", "label": "위탁 아동과의 관계", "input_type": "checkbox", "guide": "맡으려는 아동과의 관계를 골라요. 친인척이면 어떤 친척인지 골라요.", "at": {"choices": "[]친인척([", "rows_below": 25, "names": {"친인척 (": "친인척", "조부모 외(관계": "조부모 외"}}, "multi": true},
     {"id": "foster_child_relation_other", "label": "조부모 외 관계", "required": false, "guide": "'조부모 외' 친인척이면 관계를 적어요 (예: 이모).", "example": "이모", "at": {"right_of": "(관계:", "to": "))"}},
     {"id": "foster_type", "label": "위탁유형", "input_type": "checkbox", "guide": "일반 가정위탁인지 전문 가정위탁인지 골라요.", "at": {"choices": "[]일반가정위탁"}},
     {"id": "date", "label": "신청일", "input_type": "date", "guide": "신청하는 날짜를 적어요.", "at": {"date": "년월일#-1"}},

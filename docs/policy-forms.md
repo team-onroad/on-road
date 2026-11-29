@@ -149,6 +149,15 @@ python -m formguide.audit welfare-apply         # 입력 자리 후보(빈 칸 �
 `backend/tests/test_doc_export_forms.py`(점 날짜 · 찍힌 연도 · 괄호 전화 · ○ · 예시 덮기).
 배치를 고치면 `layout_spec` 으로 다시 만들고, 견본 값으로 내보낸 PDF 를 원본 위에서 눈으로 본다.
 
+### 11/29 전수 검수로 더한 배치 키 (`docs/form-audit-1129.md`)
+
+- `multi: true` 여러 개 고르는 체크 칸 (앱 칩 더하기 · 빼기, 아니면 하나만)
+- `choices: [...]` 정해진 말 중에서 고르는 글 칸 (성별 남 · 여), `write_as: {선택지: 양식에 쓰는 글}` ("① 학자금" → "①")
+- `same_as: "다른 칸 id"` 같은 서류의 다른 칸 값을 그대로 (묻지 않음)
+- `profile_key: "age"` 생년월일로 만 나이
+- 칸칸이 네모(□□□□□□-□□□□□□□ · □□□□년)는 `layout_spec` 이 원본 PDF 에서 찾아 box `cells` 로 넣는다 (`"cells": false` 로 끔). 한 칸에 한 글자
+- 주소 앞 `( )` 는 우편번호 칸 (label "우편번호", 숫자 5자리)
+
 ## 다시 만들기 · 양식 추가
 
 ```

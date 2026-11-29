@@ -34,7 +34,9 @@
      386,
      345
     ]
-   }
+   },
+   "value_source": "profile",
+   "profile_key": "birth_date"
   },
   {
    "id": "row1_signature",
@@ -379,7 +381,8 @@
    "value_source": "handwrite"
   },
   {
-   "id": "date", "example": "2023.10.01",
+   "id": "date",
+   "example": "2023.10.01",
    "label": "작성일",
    "input_type": "date",
    "guide": "동의서를 쓰는 날짜를 적어요.",

@@ -218,7 +218,7 @@
    "label": "성별",
    "section": "가족사항 1",
    "required": false,
-   "guide": "가족의 성별을 적어요.",
+   "guide": "가족의 성별을 골라요.",
    "at": {
     "rect": [
      195,
@@ -226,7 +226,11 @@
      271,
      359
     ]
-   }
+   },
+   "choices": [
+    "남",
+    "여"
+   ]
   },
   {
    "id": "family1_id_number",
@@ -281,7 +285,7 @@
    "label": "성별",
    "section": "가족사항 2",
    "required": false,
-   "guide": "가족의 성별을 적어요.",
+   "guide": "가족의 성별을 골라요.",
    "at": {
     "rect": [
      195,
@@ -289,7 +293,11 @@
      271,
      380
     ]
-   }
+   },
+   "choices": [
+    "남",
+    "여"
+   ]
   },
   {
    "id": "family2_id_number",
@@ -344,7 +352,7 @@
    "label": "성별",
    "section": "가족사항 3",
    "required": false,
-   "guide": "가족의 성별을 적어요.",
+   "guide": "가족의 성별을 골라요.",
    "at": {
     "rect": [
      195,
@@ -352,7 +360,11 @@
      271,
      401
     ]
-   }
+   },
+   "choices": [
+    "남",
+    "여"
+   ]
   },
   {
    "id": "family3_id_number",
