@@ -135,6 +135,8 @@ def context(doc, rows: list, specs: dict, target: str, current: str | None, grou
     if doc.source_type == "policy_form":
         form = ai_content.load_form(w.form_id_of(doc))
         notes = list(form.notes) if form is not None else []
+    else:
+        notes = upload_notes(doc)
     return {
         "title": doc.title,
         "notes": notes[:8],
@@ -146,7 +148,8 @@ def context(doc, rows: list, specs: dict, target: str, current: str | None, grou
             "row": twhere[1] if twhere else None, "guide": " ".join((tspec.get("guide") or "").replace("**", "").split()),
             "example": tspec.get("example"), "options": tspec.get("options"), "required": tspec.get("required") is True,
             "handwrite": not w._writable(tspec), "essay": bool(tspec.get("essay")), "outline": tspec.get("outline"),
-            "input_type": tspec.get("input_type"),
+            "input_type": tspec.get("input_type"), "notes": notes_for(notes, tspec),
+            "names": [flat(n) for n in _names(tspec)],
         },
         "is_current": target == current,
         "group": None if group is None or group not in gs else {
@@ -159,6 +162,55 @@ def context(doc, rows: list, specs: dict, target: str, current: str | None, grou
         "handwrite": sorted({_name(s) for s in specs.values() if s.get("value_source") == "handwrite"})[:6],
         "policy": _policy_facts(doc),
     }
+
+
+def upload_notes(doc) -> list[str]:
+    """올린 양식의 '※ …' 안내 글 (바탕 PDF 글자에서). '※ 기관 기재' 같은 칸 안 짧은 표시는 뺀다"""
+    pdf = w.original_pdf(doc) if getattr(doc, "source_type", None) == "upload" else None
+    if not pdf:
+        return []
+    import pymupdf
+
+    out: list[str] = []
+    try:
+        with pymupdf.open(stream=pdf, filetype="pdf") as d:
+            for page in d:
+                for b in page.get_text("blocks"):
+                    t = " ".join(str(b[4]).split())
+                    if t.startswith("※") and len(flat(t)) >= 12 and t[1:].strip() not in out:
+                        out.append(t[1:].strip())
+    except Exception:  # noqa: BLE001 - 안내 글은 없어도 답은 한다
+        return []
+    return out
+
+
+def notes_for(notes: list[str], spec: dict) -> list[str]:
+    """이 칸 이야기인 안내: '제출 서류: …' 처럼 칸 이름으로 시작하는 안내"""
+    names = {flat(n) for n in _names(spec)}
+    return [n for n in notes if any(x and flat(n.split(":", 1)[0]) == x for x in names)]
+
+
+# 양식 안내에 자주 나오는 서류: 무엇인지 · 어디서 떼는지 (기관마다 다른 기준은 넣지 않는다)
+PAPERS = (
+    ("재학증명서", "지금 학교에 다니고 있다는 증명서예요. 학교 포털이나 학교 증명서 발급기에서 떼요."),
+    ("성적증명서", "학기별 성적이 적힌 증명서예요. 학교 포털이나 학교 증명서 발급기에서 떼요."),
+    ("가족관계증명서", "가족 관계가 적힌 증명서예요. 정부24나 대법원 전자가족관계등록시스템에서 떼요."),
+    ("주민등록등본", "같이 사는 세대원이 적힌 서류예요. 정부24에서 떼요."),
+    ("소득분위", "한국장학재단이 정한 학자금 지원구간(소득분위) 확인서예요. 한국장학재단 홈페이지에서 떼요."),
+    ("통장사본", "통장 앞면(은행, 계좌번호, 예금주) 사본이에요. 은행 앱에서 받거나 통장을 복사해요."),
+    ("증빙", "적은 활동이나 수상을 확인할 수 있는 확인서나 상장 사본이에요."),
+)
+
+
+def paper_lines(note: str) -> list[str]:
+    """'제출 서류: A, B(본인 명의), C' → 서류마다 한 줄 (아는 서류는 설명을 붙인다)"""
+    body = note.split(":", 1)[1] if ":" in note else note
+    items = [x.strip() for x in re.split(r",(?![^()]*\))", body) if x.strip()]
+    lines = []
+    for it in items[:10]:
+        desc = next((d for k, d in PAPERS if k in flat(it)), None)
+        lines.append(f"- {_b(it)}" + (f": {desc}" if desc else ""))
+    return lines
 
 
 def _label(spec: dict, where) -> str:
@@ -242,6 +294,8 @@ def _policy_facts(doc) -> dict | None:
 def compose(question: str, ctx: dict) -> dict:
     """양식 · 정책 정보만으로 답한다 (AI 없이). 줄마다 하나씩, 중요한 낱말은 굵게, 예시는 '예:' 줄로"""
     k = kind(question)
+    if k == "submit" and any(len(n) >= 2 and n in flat(question) for n in ctx["target"].get("names") or []):
+        k = "field"  # '제출 서류' 칸을 물었으면 그 칸 이야기 (양식 아래 안내까지)
     if k == "policy" and (not ctx["is_current"] or flat(ctx["target"]["name"]) in flat(question)):
         k = "field"  # 칸 이름을 말했으면 그 칸 이야기 ('전화번호' 칸 ≠ 정책 문의 전화)
     p = ctx["progress"]
@@ -325,6 +379,9 @@ def compose(question: str, ctx: dict) -> dict:
         lines.append(f"예: {t['example']}")
     if t.get("outline") and t.get("essay"):
         lines.append(f"{_b('순서')}: " + " → ".join(t["outline"]))
+    for n in (t.get("notes") or [])[:2]:
+        lines.append("양식 아래 안내에 적힌 서류예요." if ":" in n else f"양식 안내: {n}")
+        lines += paper_lines(n) if ":" in n else []
     group = next((g for g in ctx["groups"] if g["name"] == t.get("section")), None)
     if group:
         lines.append(f"이 서류에는 {group['max']}줄까지 있고, 지금 {group['count']}줄을 써요.")
@@ -343,6 +400,7 @@ def grounded(answer: str, ctx: dict, question: str) -> bool:
         " ".join(g["name"] for g in ctx["groups"]),
         " ".join(str(v) for v in ctx["target"].values() if isinstance(v, str)),
         " ".join(ctx["target"].get("options") or []), " ".join(ctx["target"].get("outline") or []),
+        " ".join(ctx["target"].get("notes") or []),
         " ".join(ctx["progress"]["required_left"]), " ".join(ctx["handwrite"]),
         " ".join(str(v) for v in (ctx.get("policy") or {}).values() if isinstance(v, str)),
         " ".join((ctx.get("policy") or {}).get("required_docs") or []),

@@ -1145,11 +1145,29 @@ def _assist(
                 route="counsel", action=None, field=None, progress=None, message=COUNSEL_MESSAGE, search=None, contacts=[],
             )
 
+    # 올린 양식 아래 '※ 제출 서류: …' 같은 이 칸 안내: 물으면 서류마다 설명, AI 에도 넘긴다
+    notes = doc_qa.notes_for(doc_qa.upload_notes(doc), spec)
+    if notes and _is_question(body.prompt):
+        lines = []
+        for n in notes[:2]:
+            lines += (["양식 아래 안내에 적힌 서류예요.", *doc_qa.paper_lines(n)] if ":" in n else [f"양식 안내: {n}"])
+        row.tip = "\n".join(lines)
+        row.updated_at = func.now()
+        _touch(doc)
+        db.commit()
+        resp = _field_response(db, doc, row, spec)
+        return AssistResponse(
+            route="field", action="tip", field=resp.field, progress=resp.progress, message=None, search=None, contacts=[],
+        )
+
     stage, status = _ctx(user, today)
     current = _value(row.segments)
+    field = {k: spec[k] for k in ("label", "guide", "caution", "outline", "example", "essay", "multiline")}
+    if notes:
+        field["caution"] = " ".join(filter(None, [field.get("caution"), *notes]))
     req = {
         "document_title": doc.title,
-        "field": {k: spec[k] for k in ("label", "guide", "caution", "outline", "example", "essay", "multiline")},
+        "field": field,
         # 프로필로 채운 값은 보내지 않는다 (이름·생년월일·연락처)
         "current_text": "" if all(s["source"] == "profile" for s in row.segments) else current,
         "prompt": body.prompt,

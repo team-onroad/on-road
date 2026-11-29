@@ -1090,7 +1090,9 @@ def _interview(
             out = call_llm("answer_field", doc_llm.answer_field, _check_answer_field, msg, field)
             tip = out["answer"]
             value = (out.get("value") or "").strip()
-            if not tip or not doc_qa.grounded(tip, ctx, msg):
+            papers = [x for n in ctx["target"].get("notes") or [] for x in doc_qa.paper_lines(n)]
+            if not tip or not doc_qa.grounded(tip, ctx, msg) or (papers and doc_qa.flat(papers[0][2:].split("**")[1])
+                                                                  not in doc_qa.flat(tip)):
                 tip, value = doc_qa.compose(msg, ctx)["answer"], ""
         except AppError:  # AI 가 안 되면 양식 정보로
             tip, value = doc_qa.compose(msg, ctx)["answer"], ""
