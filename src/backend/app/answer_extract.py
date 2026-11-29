@@ -51,7 +51,7 @@ def kind_of(spec: dict) -> str:
 
 # "~(으)로 해 줘", "~(이)라고 써 주세요", "~로 바꿔줘", "~로 할게요" 같은 부탁 말끝
 _REQUEST_RE = re.compile(
-    r"\s*(?:해|써|적어|바꿔|넣어|고쳐|변경해|수정해|입력해|할게|할께|하자|하면\s*돼|하면\s*되)"
+    r"\s*(?:해|써|적어|바꿔|넣어|고쳐|변경해|수정해|입력해|할게|할께|할래|하자|하면\s*돼|하면\s*되|받을게|받을께|받을래|받겠습니다)"
     r"\s*(?:줘|주세요|줄래|주라|줘요|주실래요|요|봐)?[.!~]*$"
 )
 _PARTICLE_RE = re.compile(r"\s*(으로|로|이라고|라고|이랑|랑|이고|이요|으로요|로요)$")
@@ -84,9 +84,18 @@ def _strip_particle(text: str) -> str:
 _VERB_END_RE = re.compile(r"(?:어요|아요|여요|해요|워요|와요|네요|게요|래요|대요|세요|셔요|죠|지요|까요|나요|군요|습니다|ㅂ니다)[.!~]*$")
 
 
+# 말 앞의 머뭇거림 · 이어 주는 말 ("음 그럼 난 서면으로 할게" → 서면). 뒤에 띄어쓰기가 있을 때만 (아산시 · 그냥이 들어간 이름은 그대로)
+_FILLER_LEAD_RE = re.compile(r"^(?:(?:음+|으음|어+|아+|흠+|저기|그럼|그러면|그럼요|그냥|일단|음그럼)[.,~]*\s+)+(?:(?:난|나는|저는|전|제가|내가)\s+)?")
+
+
+def drop_fillers(text: str) -> str:
+    t = _FILLER_LEAD_RE.sub("", text.strip()).strip()
+    return t or text.strip()
+
+
 def strip_tail_text(text: str) -> str:
     """일반 글 칸: 부탁 말끝만 떼고, 동사로 끝난 문장은 존댓말 그대로 둔다 ("일했어요" → 일했어요)"""
-    t = _REQUEST_RE.sub("", text.strip()).strip()
+    t = _REQUEST_RE.sub("", drop_fillers(text)).strip()
     if _VERB_END_RE.search(t):
         return t.rstrip(".!~ ") or text.strip()
     return strip_tail(t)

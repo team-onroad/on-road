@@ -230,15 +230,17 @@ def test_every_form_reopen_keeps_values_and_layout(api, db_session, doc_llm, for
 
     data = all_rows(api, user, _open(api, db_session, user, form_id).json())
     doc_id = data["document_id"]
-    for f in data["fields"]:
-        if not f["writable"] or f["is_completed"]:
-            continue
-        body = {"is_completed": True}
-        if not f["value"]:
-            body["value"] = (f"{f['options'][0]}, {f['options'][-1]}" if f.get("multiple") and len(f["options"]) > 1
-                             else "06236" if f["label"].replace(" ", "").endswith("우편번호") else _value(f))
-        r = api.patch(f"/api/documents/{doc_id}/fields/{f['field_id']}?user_id={user.id}", json=body)
-        assert r.status_code == 200, (f["field_id"], r.text)
+    for _ in range(2):  # '기타'를 고르면 '○○ 기타' 칸이 다시 열려서 한 번 더
+        for f in data["fields"]:
+            if not f["writable"] or f["is_completed"]:
+                continue
+            body = {"is_completed": True}
+            if not f["value"]:
+                body["value"] = (f"{f['options'][0]}, {f['options'][-1]}" if f.get("multiple") and len(f["options"]) > 1
+                                 else "06236" if f["label"].replace(" ", "").endswith("우편번호") else _value(f))
+            r = api.patch(f"/api/documents/{doc_id}/fields/{f['field_id']}?user_id={user.id}", json=body)
+            assert r.status_code == 200, (f["field_id"], r.text)
+        data = api.get(f"/api/documents/{doc_id}?user_id={user.id}").json()
     assert api.post(f"/api/documents/{doc_id}/export", json={"user_id": str(user.id)}).status_code == 200
     # 내 주민등록번호 칸에는 휴대폰에 둔 번호를 이번 파일에만
     mine = {f["field_id"]: "0001013123456" for f in data["fields"] if f["input_type"] == "id_number"}

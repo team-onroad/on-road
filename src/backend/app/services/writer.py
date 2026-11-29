@@ -282,7 +282,44 @@ def auto_complete(db: Session, doc: Document) -> int:
     return n
 
 
-def _to_field(row: DocumentField, spec: dict, groups: dict | None = None, hidden: set[str] | None = None) -> DocField:
+# ---------------- '○○ 기타' 칸: 위 선택지에서 '기타'를 골랐을 때만 쓰는 칸 ----------------
+
+OTHER_WORD = "기타"
+
+
+def other_parents(specs: dict[str, dict]) -> dict[str, str]:
+    """{'통지방법 기타' 칸: '통지방법' 칸}. 이름이 '○○ 기타'이고 선택지에 '기타'가 있는 '○○' 칸이 있으면 (없으면 아이디로)"""
+    def label(sp: dict) -> str:
+        return " ".join((sp.get("label") or "").split())
+
+    pickers = {fid: sp for fid, sp in specs.items() if OTHER_WORD in (sp.get("options") or [])}
+    by_label = {label(sp): fid for fid, sp in pickers.items()}
+    out = {}
+    for fid, sp in specs.items():
+        lab = label(sp)
+        if sp.get("options") or not (lab.endswith(" " + OTHER_WORD) or fid.endswith("_other")):
+            continue
+        parent = by_label.get(lab[: -len(OTHER_WORD)].strip()) if lab.endswith(OTHER_WORD) else None
+        if parent is None and fid.endswith("_other"):
+            base = fid[: -len("_other")]
+            parent = next((p for p in pickers if p == base or p.startswith(base + "_")), None)
+        if parent is not None and parent != fid:
+            out[fid] = parent
+    return out
+
+
+def picked_other(value: str) -> bool:
+    return any(x.strip().startswith(OTHER_WORD) for x in value.split(","))
+
+
+def other_off(specs: dict[str, dict], rows: list[DocumentField]) -> set[str]:
+    """위 칸에서 '기타'를 고르지 않아 쓰지 않는 '○○ 기타' 칸"""
+    values = {r.field_id: _value(r.segments) for r in rows}
+    return {fid for fid, parent in other_parents(specs).items() if not picked_other(values.get(parent, ""))}
+
+
+def _to_field(row: DocumentField, spec: dict, groups: dict | None = None, hidden: set[str] | None = None,
+              other_of: str | None = None) -> DocField:
     from app.services import doc_groups
 
     value = _value(row.segments)
@@ -309,6 +346,7 @@ def _to_field(row: DocumentField, spec: dict, groups: dict | None = None, hidden
         group=where[0] if where else None,
         group_row=where[1] if where else None,
         hidden=row.field_id in (hidden or ()),
+        other_of=other_of,
     )
 
 
@@ -347,6 +385,7 @@ def to_response(db: Session, doc: Document) -> DocumentResponse:
     progress, nxt = _progress(rows, specs)
     gs = doc_groups.groups(specs)
     hidden = doc_groups.hidden(doc)
+    parents = other_parents(specs)
     return DocumentResponse(
         document_id=doc.id,
         title=doc.title,
@@ -358,7 +397,7 @@ def to_response(db: Session, doc: Document) -> DocumentResponse:
         context=doc.context,
         progress=progress,
         next_field_id=nxt,
-        fields=[_to_field(r, specs[r.field_id], gs, hidden) for r in rows],
+        fields=[_to_field(r, specs[r.field_id], gs, hidden, parents.get(r.field_id)) for r in rows],
         groups=[DocGroup(**g) for g in doc_groups.info(doc)],
         notices=_notices(doc),
         exported_at=doc.exported_at,
@@ -655,7 +694,21 @@ def prepare(db: Session, user: User, doc: Document) -> bool:
     changed = doc_groups.ensure(db, user, doc)
     changed = fill_profile(db, user, doc) > 0 or changed
     db.flush()
-    return auto_complete(db, doc) > 0 or changed
+    changed = auto_complete(db, doc) > 0 or changed
+    return settle_others(db, doc) or changed
+
+
+def settle_others(db: Session, doc: Document) -> bool:
+    """'○○ 기타' 칸을 위 칸 선택에 맞춘다 (대화 · 칸별 공통): '기타'가 아니면 빈칸으로 끝내 두고, '기타'를 고르면 다시 연다"""
+    from app.services.interview import _settle_others
+
+    state = dict(doc.interview or {})
+    if not _settle_others(_rows(db, doc), _specs(doc), state):
+        return False
+    if state.get("current") is None:
+        state.pop("current", None)
+    doc.interview = state
+    return True
 
 
 def fill_profile(db: Session, user: User, doc: Document) -> int:
@@ -914,7 +967,8 @@ def _field_response(db: Session, doc: Document, row: DocumentField, spec: dict) 
 def field_of(doc: Document, row: DocumentField, spec: dict) -> DocField:
     from app.services import doc_groups
 
-    return _to_field(row, spec, doc_groups.groups(_specs(doc)), doc_groups.hidden(doc))
+    specs = _specs(doc)
+    return _to_field(row, spec, doc_groups.groups(specs), doc_groups.hidden(doc), other_parents(specs).get(row.field_id))
 
 
 def field_completed() -> AppError:
@@ -952,6 +1006,8 @@ def update_field(db: Session, doc: Document, field_id: str, body: FieldUpdate) -
         row.is_completed = True
         row.completed_at = func.now()
     row.updated_at = func.now()
+    db.flush()
+    settle_others(db, doc)  # 고르는 칸이 바뀌면 '○○ 기타' 칸도 맞춘다
     _touch(doc)
     db.commit()
     return _field_response(db, doc, row, spec)
@@ -1257,6 +1313,8 @@ def file_rows(db: Session, doc: Document) -> list[tuple[dict, str]]:
     specs = _specs(doc)
     rows = _rows(db, doc)
     values = {r.field_id: _value(r.segments) for r in rows}
+    for fid in other_off(specs, rows):  # '기타'를 안 골랐으면 '○○ 기타' 칸은 빈칸으로
+        values[fid] = ""
     out = []
     for r in rows:
         spec = specs[r.field_id]

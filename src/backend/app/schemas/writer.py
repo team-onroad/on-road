@@ -192,6 +192,7 @@ class DocField(BaseModel):
     group: str | None = None  # 반복 묶음 이름 ("가족사항")
     group_row: int | None = None  # 묶음 안 줄 번호 (1부터)
     hidden: bool = False  # 묶음 인원보다 뒤 줄: 화면 · 대화에서 빼고 PDF 에는 빈칸
+    other_of: str | None = None  # '○○ 기타' 칸이면 '○○' 칸 아이디: 그 칸에서 '기타'를 골랐을 때만 보이고 PDF 에 들어간다
 
 
 class DocGroup(BaseModel):

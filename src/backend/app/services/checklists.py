@@ -1,5 +1,6 @@
 """체크리스트 (api.md 1.5, 3.9~3.11 / db-schema.md 3.3, 3.4)."""
 
+import re
 from datetime import date
 
 from sqlalchemy import delete, func, select
@@ -210,6 +211,71 @@ def _form_link(f: dict) -> FormLink:
     return FormLink(form_id=f["form_id"], title=f["title"], checked=f["checked"], notice=f["notice"])
 
 
+def _owned_education(label: str, codes: set[str]) -> bool:
+    """서류 이름이 이수한 정해진 교육의 확인서 · 이수증인지 (의무교육확인서 · 자립교육 이수증 · 재무상담 확인서)"""
+    from app.services import credentials
+
+    if re.search(r"재무\s*상담|금융\s*교육|사이버\s*강의|온라인\s*자립\s*교육|자립교육\s*이수증", label):
+        return "finance" in codes  # 자립수당 자립교육 (이수증 · 재무상담 확인서)
+    return "settlement" in codes and bool(credentials._SETTLEMENT.search(label))  # 자립정착금 의무교육 확인서
+
+
+def _cert_core(name: str) -> str:
+    """자격증 이름의 핵심 ("컴퓨터활용능력 2급" → 컴퓨터활용능력, "정보처리기능사 필기" → 정보처리기능사)"""
+    t = re.sub(r"\s+", "", name)
+    t = re.sub(r"(?:[1-3]급|[일이삼]급|필기|실기|1종보통|2종보통|1종|2종|보통|대형|특수|자격증|자격|면허증|면허|사본)", "", t)
+    return re.sub(r"[()\[\]·.,]", "", t)
+
+
+def _owned_certificate(label: str, certs: list[str]) -> bool:
+    """서류 이름에 등록한 자격증 이름이 들어 있을 때만 ("컴퓨터활용능력 자격증 사본" ← 컴퓨터활용능력 2급).
+    '자격증 사본'처럼 어떤 자격증인지 없는 항목은 체크하지 않는다"""
+    flat = re.sub(r"\s+", "", label)
+    for name in certs:
+        core = _cert_core(name)
+        if len(core) >= 2 and core in flat:
+            return True
+    return False
+
+
+def _reused_documents(db: Session, user: User, items: list[ChecklistItem], linked: dict,
+                      doc_forms: dict[str, list[FormLink]]) -> dict[int, WrittenDocument]:
+    """이 체크리스트에서 쓰지 않았어도, 같은 양식으로 다른 곳(다른 정책 · 서류 작성)에서 쓴 내 서류 (다 쓴 것 먼저, 최근 것)"""
+    want = {i.id: {f.form_id for f in doc_forms.get(i.label, [])} for i in items
+            if i.item_type == "document" and i.id not in linked and doc_forms.get(i.label)}
+    if not want:
+        return {}
+    docs = list(db.scalars(
+        select(WrittenDocument).where(WrittenDocument.user_id == user.id, WrittenDocument.source_type == "policy_form")
+    ))
+    out = {}
+    for item_id, form_ids in want.items():
+        same = [d for d in docs if d.source_id.split("@", 1)[0] in form_ids]
+        if same:
+            out[item_id] = max(same, key=lambda d: (d.status == "exported", d.updated_at))
+    return out
+
+
+def sync_owned(db: Session, user: User, items: list[ChecklistItem], linked: dict, reused: dict) -> bool:
+    """내가 이미 가진 것(이수한 교육 · 자격증 · 다 쓴 서류)이 있는 서류 항목은 체크해 둔다.
+    체크를 풀어도 가진 게 그대로면 다음에 열 때 다시 체크된다. 해당 없음으로 둔 항목은 건드리지 않는다"""
+    from db.models import UserCredential
+
+    creds = list(db.scalars(select(UserCredential).where(UserCredential.user_id == user.id)))
+    codes = {c.code for c in creds if c.kind == "education" and c.code}
+    certs = [c.name for c in creds if c.kind == "certificate"]
+    changed = False
+    for i in items:
+        if i.item_type != "document" or i.is_checked or i.is_not_applicable:
+            continue
+        doc = linked.get(i.id) or reused.get(i.id)
+        if ((doc is not None and doc.status == "exported") or _owned_education(i.label, codes)
+                or _owned_certificate(i.label, certs)):
+            i.is_checked, i.checked_at = True, func.now()
+            changed = True
+    return changed
+
+
 def to_response(db: Session, checklist: Checklist, user: User, today: date) -> ChecklistResponse:
     policy = db.get(Policy, checklist.policy_id)
     visible = policy.is_active and policy.easy_text_verified
@@ -221,6 +287,11 @@ def to_response(db: Session, checklist: Checklist, user: User, today: date) -> C
     for f in forms:
         if f["doc_name"]:
             doc_forms.setdefault(f["doc_name"], []).append(_form_link(f))
+    reused = _reused_documents(db, user, items, linked, doc_forms)
+    if sync_owned(db, user, items, linked, reused):
+        db.commit()
+        items = _items(db, checklist)
+    linked = {**reused, **linked}  # 같은 양식으로 쓴 다른 서류도 이 항목의 서류로 보여 준다 (이어 쓰기 · 열기)
     documents = [
         Document(
             item_id=i.id,

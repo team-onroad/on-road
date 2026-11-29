@@ -394,3 +394,45 @@ def test_doc_questions_never_sent_to_counsel(api, db_session, doc_llm):
     for text in ("이거 엄마 이름 써도 돼?", "나 시설에서 나왔는데 뭘 적어야 해?", "이건 왜 적는 거야?", "돈은 언제 들어와?"):
         r = _say(api, user, doc_id, text)
         assert r["route"] == "field" and r["message"] != COUNSEL_MESSAGE, (text, r)
+
+
+def _set_current(db_session, doc_id, fid):
+    from db.models import Document
+
+    doc = db_session.get(Document, doc_id)
+    db_session.refresh(doc)
+    st = dict(doc.interview or {})
+    st["current"] = fid
+    doc.interview = st
+    db_session.commit()
+
+
+def test_other_field_follows_choice(api, db_session, doc_llm):
+    """'통지방법 기타': '기타'를 안 고르면 묻지 않고 빈칸, '기타'를 고르면 바로 이어서 묻는다. 말 앞 '음 그럼 난'은 적지 않는다"""
+    user = _user(db_session)
+    data = _open(api, db_session, user, "welfare-apply").json()
+    doc_id = data["document_id"]
+    assert {f["field_id"]: f["other_of"] for f in data["fields"]}["notification_other"] == "notification_method"
+    _set_current(db_session, doc_id, "notification_method")
+    r = _say(api, user, doc_id, "음 그럼 난 서면으로 할게")
+    assert r["field"]["value"] == "서면" and r["question"]["field_id"] != "notification_other"
+    got = {f["field_id"]: f for f in api.get(f"/api/documents/{doc_id}?user_id={user.id}").json()["fields"]}
+    assert got["notification_other"]["value"] == "" and got["notification_other"]["is_completed"]
+
+    api.patch(f"/api/documents/{doc_id}/fields/notification_method?user_id={user.id}", json={"is_completed": False})
+    _set_current(db_session, doc_id, "notification_method")
+    r = _say(api, user, doc_id, "기타")
+    assert r["question"]["field_id"] == "notification_other"
+    r = _say(api, user, doc_id, "아 카카오톡으로 받을게요")
+    assert (r["field"]["field_id"], r["field"]["value"]) == ("notification_other", "카카오톡")
+
+
+def test_other_field_answer_picks_parent(api, db_session, doc_llm):
+    user = _user(db_session)
+    doc_id = _open(api, db_session, user, "welfare-apply").json()["document_id"]
+    _set_current(db_session, doc_id, "notification_method")
+    _say(api, user, doc_id, "기타")
+    r = _say(api, user, doc_id, "서면")  # 기타 칸에 위 선택지를 말하면 위 칸에서 고른 것
+    assert r["field"]["field_id"] == "notification_method" and r["field"]["value"] == "서면"
+    got = {f["field_id"]: f for f in api.get(f"/api/documents/{doc_id}?user_id={user.id}").json()["fields"]}
+    assert got["notification_other"]["value"] == ""

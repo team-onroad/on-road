@@ -242,6 +242,40 @@ def _fix_target(msg: str, rows: list[DocumentField], specs: dict, current: str, 
     return None
 
 
+def _settle_others(rows: list[DocumentField], specs: dict, state: dict) -> bool:
+    """'○○ 기타' 칸: 위에서 '기타'를 고르지 않았으면 묻지 않고 빈칸으로 끝내 둔다.
+    나중에 '기타'를 고르면 (그렇게 끝내 둔 칸만) 다시 열어서 묻는다. 바뀌었으면 True"""
+    off = w.other_off(specs, rows)
+    auto = set(state.get("other_auto") or [])
+    changed = False
+    for r in rows:
+        if r.field_id in off and not r.is_completed:
+            _complete(r, [])
+            auto.add(r.field_id)
+            changed = True
+        elif (r.field_id in auto and r.field_id not in off and r.is_completed
+              and not w._value(r.segments).strip()):
+            r.is_completed, r.completed_at = False, None
+            auto.discard(r.field_id)
+            state["current"], state["pending"] = r.field_id, None  # '기타'를 고르면 바로 이어서 묻는다
+            changed = True
+    if changed or sorted(auto) != sorted(state.get("other_auto") or []):
+        state["other_auto"] = sorted(auto)
+    return changed
+
+
+def _other_pick(msg: str, rows: list[DocumentField], specs: dict, current: str) -> tuple[DocumentField, str] | None:
+    """'통지방법 기타' 칸에 "서면"처럼 위 칸의 선택지를 말했으면 (위 칸 줄, 고른 선택지)"""
+    parent = w.other_parents(specs).get(current)
+    if parent is None:
+        return None
+    options = [o for o in specs[parent].get("options") or [] if o != w.OTHER_WORD]
+    chosen = _pick_options(options, answer_extract.drop_fillers(msg))
+    if len(chosen) != 1 or len(_flat(msg)) > 20:
+        return None
+    return next(r for r in rows if r.field_id == parent), chosen[0]
+
+
 def _todo(rows: list[DocumentField], specs: dict, skipped: list[str]) -> list[str]:
     """아직 완료하지 않은 쓰기 칸. 건너뛴 필수 칸은 맨 뒤로"""
     open_ids = [r.field_id for r in rows if w._writable(specs[r.field_id]) and not r.is_completed]
@@ -818,6 +852,9 @@ def _response(
     db.refresh(doc)
     rows = w._rows(db, doc)
     specs = w._specs(doc)
+    if _settle_others(rows, specs, state):  # 방금 고른 선택지에 따라 '○○ 기타' 칸을 묻거나 건너뛴다
+        _save(db, doc, state)
+        rows = w._rows(db, doc)
     progress, _ = w._progress(rows, specs)
     todo = _todo(rows, specs, state["skipped"])
     field = None
@@ -942,6 +979,8 @@ def _interview(
     if w.prepare(db, user, doc):  # 반복 묶음 인원 · 미리 채운 칸 완료 (예전에 만든 서류도)
         db.commit()
     state = _state(doc)
+    if _settle_others(w._rows(db, doc), w._specs(doc), state):
+        _save(db, doc, state)
     if body.message is None:
         return _response(db, user, doc, state)
 
@@ -1183,6 +1222,18 @@ def _interview(
         state["pending"] = current
         _save(db, doc, state)
         return _response(db, user, doc, state, field_row=row)
+
+    # '통지방법 기타' 칸에 "서면" → 위 '통지방법' 칸에서 서면을 고른 것 (기타 칸은 비운다)
+    picked_up = _other_pick(msg, rows, specs, current)
+    if picked_up is not None:
+        prow, option = picked_up
+        _complete(prow, [{"text": option, "source": "user"}])
+        _complete(row, [])
+        state["pending"] = None
+        _settle_others(w._rows(db, doc), specs, state)
+        _save(db, doc, state)
+        pname = display_name(specs[prow.field_id])
+        return _response(db, user, doc, state, message=f"'{pname}'에서 '{option}'{_ro(option)} 골랐어요.", field_row=prow)
 
     # 짧은 칸: 규칙으로 정리해 바로 완료
     normalized, retry = _normalize(spec, msg, today, value)
