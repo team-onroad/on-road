@@ -36,5 +36,17 @@
 ## 남은 것
 
 - 앱 빌드 · 휴대폰 확인은 PC 에서 (`.\gradlew installDebug`). 이 환경에 Android SDK 가 없음
-- 조건 확인 답 · 신청 결과 · 진로 계획은 지금처럼 휴대폰에만 둔다 (다른 휴대폰으로 옮기면 없음). 서버에 두려면 테이블 · API 를 새로 만들어야 함
-- 교육 이름 표시(정책 상세 교육 카드)는 앱 기본 목록 이름을 씀. 서버 목록과 이름이 다르면 다르게 보일 수 있음
+- 일정에서 끝낸 일 · 해당 없음 표시는 아직 휴대폰에만 둔다
+
+## 추가: 휴대폰에만 있던 기록을 서버로 (마이그레이션 0021)
+
+| 기록 | 테이블 | API |
+|---|---|---|
+| 조건 확인 답 | user_condition_answers (사용자, 띄어쓰기 뺀 조건 문장) | GET · PUT · DELETE /users/{id}/condition-answers |
+| 신청 결과 | user_apply_results (사용자, 정책) selected · rejected | GET /users/{id}/apply-results, PUT …/apply-results/{policy_id} |
+| 진로 계획 · 시험 | user_career_plans (사용자) 앱이 만든 JSON 그대로 | GET · PUT /users/{id}/career-plan |
+
+- 사용자를 지우면 같이 지워진다 (CASCADE). 테스트 3개 추가, 전체 1856 통과
+- 앱: 바꿀 때마다 서버에 올리고, 앱을 열거나 계정이 바뀌면 서버 것을 받는다 (UserRecords).
+  서버가 비어 있고 휴대폰에만 있으면(예전 버전에서 쓴 기록) 한 번 올린다
+- 교육 이름: 교육 · 자격증 화면과 정책 상세 교육 카드가 같은 서버 교육 목록(EducationCatalog)을 쓴다

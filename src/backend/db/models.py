@@ -329,3 +329,45 @@ class ActivityLog(Base):
     ref: Mapped[str | None] = mapped_column(String(50))  # practice: scenario_id
     data: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = _created_at()
+
+
+class ConditionAnswer(Base):
+    """정책 상세 '지원 대상'에서 사용자가 맞다 · 아니다로 답한 대상 조건 (모든 정책에 같이 씀)"""
+
+    __tablename__ = "user_condition_answers"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    condition_key: Mapped[str] = mapped_column(String(300), primary_key=True)  # 띄어쓰기를 뺀 조건 문장
+    condition_text: Mapped[str] = mapped_column(Text, nullable=False)
+    answer: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    updated_at: Mapped[datetime] = _updated_at()
+
+
+class ApplyResult(Base):
+    """신청한 정책의 결과 (선정 · 미선정). 없으면 결과를 기다리는 중"""
+
+    __tablename__ = "user_apply_results"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    policy_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("policies.id", ondelete="CASCADE"), primary_key=True
+    )
+    result: Mapped[str] = mapped_column(String(10), nullable=False)  # selected | rejected
+    updated_at: Mapped[datetime] = _updated_at()
+
+
+class CareerPlanRecord(Base):
+    """진로 로드맵에서 일정에 넣은 방향 · 시험 (앱이 만든 모양 그대로 둔다)"""
+
+    __tablename__ = "user_career_plans"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    plan: Mapped[dict | None] = mapped_column(JSONB)
+    exams: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'"))
+    updated_at: Mapped[datetime] = _updated_at()

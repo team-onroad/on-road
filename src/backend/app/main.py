@@ -8,7 +8,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
 
 from app.body_limit import BodyLimitMiddleware
-from app.api import career_info, chat, checklists, forms, health, policies, risk, roleplay, simulations, users, writer
+from app.api import career_info, chat, checklists, forms, health, policies, risk, roleplay, simulations, user_records, users, writer
 from app.config import get_settings
 from app.criteria import get_criteria
 from app.errors import register_error_handlers
@@ -80,6 +80,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health.router, prefix="/api")
     app.include_router(users.router, prefix="/api")
+    app.include_router(user_records.router, prefix="/api")
     app.include_router(policies.router, prefix="/api")
     app.include_router(simulations.router, prefix="/api")
     app.include_router(checklists.router, prefix="/api")
