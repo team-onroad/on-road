@@ -288,3 +288,13 @@ def test_benefit_null_without_facts(api, db_session, tmp_path, monkeypatch):
     monkeypatch.setattr(get_settings(), "policy_facts_dir", tmp_path)
     p = make_policy(db_session)
     assert api.get(f"/api/policies/{p.id}").json()["benefit"] is None
+
+
+def test_policy_detail_by_key(api, db_session):
+    """앱 화면이 고정으로 이어 주는 정책(자립수당 P001 등)은 정책 키로도 연다 (11/29 데이터 정합성)"""
+    p = make_policy(db_session)
+    res = api.get(f"/api/policies/{p.policy_key}")
+    assert res.status_code == 200 and res.json()["policy_id"] == p.id
+    _assert_error(api.get("/api/policies/Z999"), 404, "POLICY_NOT_FOUND")
+    hidden = make_policy(db_session, is_active=False)
+    _assert_error(api.get(f"/api/policies/{hidden.policy_key}"), 404, "POLICY_NOT_FOUND")

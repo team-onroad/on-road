@@ -1,6 +1,7 @@
 """정책 상세·검색 처리 (docs/api.md 1.3, 1.4, 3.5, 3.6, 4장 / docs/db-schema.md 3.2, 5.3)."""
 
 import logging
+import re
 from datetime import date
 
 from pydantic import ValidationError
@@ -62,10 +63,15 @@ def is_hidden_dummy(policy: Policy) -> bool:
 
 
 def get_visible_policy(db: Session, policy_id: str) -> Policy:
-    """policy_id 가 정수가 아니거나 범위 밖이거나, 정책이 없거나 노출 대상이 아니면 404."""
+    """policy_id: DB 번호 또는 정책 키("P001", 앱 화면이 고정으로 이어 주는 정책). 없거나 노출 대상이 아니면 404."""
     pid = parse_id(policy_id)
     if pid is None:
-        raise policy_not_found()
+        if not re.fullmatch(r"[A-Z]\d{3}", policy_id or ""):
+            raise policy_not_found()
+        policy = db.scalars(select(Policy).where(Policy.policy_key == policy_id, VISIBLE)).one_or_none()
+        if policy is None:
+            raise policy_not_found()
+        return policy
     policy = db.scalars(select(Policy).where(Policy.id == pid, VISIBLE)).one_or_none()
     if policy is None:
         raise policy_not_found()
