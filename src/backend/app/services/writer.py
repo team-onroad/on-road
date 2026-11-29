@@ -1331,7 +1331,9 @@ def with_private_values(rows: list[tuple[dict, str]], private: dict[str, str]) -
     out = []
     for spec, value in rows:
         v = private.get(spec["field_id"])
-        if v and spec.get("input_type") == "id_number":
+        # 칸 이름에 주민 · 외국인등록이 있어야 한다 (올린 양식에서 '학번'을 번호 칸으로 잘못 읽은 경우 찍지 않게)
+        name = re.sub(r"\s", "", f"{spec.get('section') or ''}{spec.get('label') or ''}")
+        if v and spec.get("input_type") == "id_number" and ("주민" in name or "외국인등록" in name):
             digits = re.sub(r"\D", "", v)
             out.append(({**spec, "value_source": "user"}, f"{digits[:6]}-{digits[6:]}"))
         else:

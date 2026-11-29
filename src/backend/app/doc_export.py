@@ -754,20 +754,181 @@ def _fill_line(page: pymupdf.Page, rect: pymupdf.Rect, line: str, text: str, ali
     return False
 
 
+# ---------------- 긴 글 칸 늘리기 ----------------
+# 신청 사유 · 계획 같은 서술형 칸은 글자를 7.5pt 까지만 줄이고, 그래도 안 들어가면 칸 아래 양식을 밀어 칸을 늘린다.
+# 밀린 양식이 쪽 끝을 넘으면 늘린 칸 아래 부분을 다음 쪽으로 옮긴다. 늘린 칸이 한 쪽보다 길면 예전처럼 별지로
+LONG_SIZES = (10, 9, 8, 7.5)
+PAGE_BOTTOM = 24  # 쪽 아래 여백 (pt)
+PAGE_TOP = 36  # 다음 쪽으로 옮긴 부분의 위 여백 (pt)
+_PLAIN_KEYS = ("how", "cells", "line", "template_text", "write_as", "suffix", "sign_mark", "cover")
+
+
+def _is_long(spec: dict, box: dict) -> bool:
+    """늘릴 수 있는 칸: 서술형 칸(신청 사유 · 계획 등)이고, 안내 글자 · 체크 · 칸칸이 같은 특별한 모양이 없다"""
+    if not spec.get("essay") or any(box.get(k) for k in _PLAIN_KEYS):
+        return False
+    return pymupdf.Rect(box["rect"]).height >= 20
+
+
+def _text_height(text: str, width: float, size: float) -> float:
+    """insert_textbox 로 쓸 때 필요한 높이 (실제로 써 보고 남은 높이를 뺀다)"""
+    scratch = pymupdf.open()
+    page = scratch.new_page(width=width + 20, height=5000)
+    _use_font(page)
+    left = page.insert_textbox(pymupdf.Rect(0, 0, width, 5000), text, fontname=FONT_NAME, fontsize=size, lineheight=1.25)
+    scratch.close()
+    return 5000 - left if left >= 0 else 5000
+
+
+def _long_grow(rect: pymupdf.Rect, text: str) -> float:
+    """LONG_SIZES 중 가장 큰 크기로 들어가면 0, 가장 작은 크기로도 안 들어가면 늘려야 할 높이"""
+    inner = rect + (BOX_INSET, BOX_INSET, -BOX_INSET, -BOX_INSET)
+    for size in LONG_SIZES:
+        if _text_height(text, inner.width, size) <= inner.height:
+            return 0.0
+    return _text_height(text, inner.width, LONG_SIZES[-1]) - inner.height + 6  # 마지막 줄 글자 아래가 테두리에 닿지 않게
+
+
+def _content_bottom(page: pymupdf.Page) -> float:
+    ys = [d["rect"].y1 for d in page.get_drawings()] + [b[3] for b in page.get_text("blocks")]
+    return max(ys, default=0)
+
+
+def _extend_cut(page: pymupdf.Page, src_page: pymupdf.Page, cut: float, y_new: float, delta: float,
+                close: bool = False) -> None:
+    """칸을 늘린 자리에 원본에서 그 줄을 가로지르던 세로 테두리 · 칸 배경을 이어 그린다.
+    close: 아래 양식이 다음 쪽으로 넘어가면 늘린 칸 아래 테두리를 그어 닫는다"""
+    xs: list[float] = []
+    end = y_new + delta + (2 if close else 0)  # 닫을 때는 잘라 낸 2pt(원래 아래 테두리 자리)까지
+    for d in src_page.get_drawings():
+        r = d["rect"]
+        if not (r.y0 < cut - 0.3 and r.y1 > cut + 0.3):
+            continue
+        if d.get("fill") is not None:
+            page.draw_rect(pymupdf.Rect(r.x0, y_new, r.x1, end), color=None, fill=d["fill"], width=0)
+        if d.get("color") is not None and r.width <= 2:
+            x = (r.x0 + r.x1) / 2
+            page.draw_line((x, y_new), (x, end), color=d["color"], width=d.get("width") or 0.6)
+        if r.width <= 2:  # 세로 테두리 (선이든 얇은 채운 사각형이든)
+            xs.append((r.x0 + r.x1) / 2)
+    if close and xs:
+        page.draw_line((min(xs) - 0.3, end), (max(xs) + 0.3, end), color=(0, 0, 0), width=0.6)
+
+
+def _relayout(src: pymupdf.Document, grows: dict[int, list[tuple[float, float]]]):
+    """grows[쪽] = [(자를 y, 늘릴 높이)] → 새 문서와 자리 옮기기 함수 move(쪽, y) → (새 쪽, 더할 y)"""
+    out = pymupdf.open()
+    plan: dict[int, list[tuple[float, float, int, float]]] = {}  # 쪽 → [(y0, y1, 새 쪽, 더할 y)]
+    for pno in range(src.page_count):
+        sp = src[pno]
+        W, H = sp.rect.width, sp.rect.height
+        cuts = sorted(grows.get(pno, []))
+        if not cuts:
+            out.insert_pdf(src, from_page=pno, to_page=pno)
+            plan[pno] = [(0, H, out.page_count - 1, 0.0)]
+            continue
+        bottom = max(_content_bottom(sp), cuts[-1][0])
+        edges = [0.0] + [c for c, _ in cuts] + [bottom]
+        out.new_page(width=W, height=H)
+        page_no, offset, segs = out.page_count - 1, 0.0, []
+        for i in range(len(edges) - 1):
+            y0, y1 = edges[i], edges[i + 1]
+            overflow = False
+            if i > 0:
+                cut, delta = cuts[i - 1]
+                overflow = y1 + offset + delta > H - PAGE_BOTTOM
+                _extend_cut(out[page_no], sp, cut, cut + offset, delta, close=overflow)
+                offset += delta
+            if overflow:
+                # 늘린 칸 아래 부분이 쪽 끝을 넘는다: 그 부분부터 다음 쪽 위에서 시작 (칸 아래 테두리는 앞 쪽에 그었다)
+                y0 += 3
+                out.new_page(width=W, height=H)
+                page_no, offset = out.page_count - 1, PAGE_TOP - y0
+            out[page_no].show_pdf_page(pymupdf.Rect(0, y0 + offset, W, y1 + offset), src, pno, clip=pymupdf.Rect(0, y0, W, y1))
+            segs.append((y0, y1, page_no, offset))
+        segs[-1] = (segs[-1][0], H, segs[-1][2], segs[-1][3])
+        plan[pno] = segs
+
+    def move(pno: int, y: float) -> tuple[int, float]:
+        for y0, y1, new_no, off in plan[pno]:
+            if y0 <= y < y1:
+                return new_no, off
+        return plan[pno][-1][2], plan[pno][-1][3]
+
+    return out, move
+
+
+def _moved_box(box: dict, dy: float, new_page: int) -> dict:
+    """칸 자리(rect · spots · cells · marks · circles)를 dy 만큼 내린 사본"""
+    def sh(v):
+        if isinstance(v, (list, tuple)) and v and all(isinstance(x, (int, float)) for x in v):
+            return [x + dy if i % 2 else x for i, x in enumerate(v)] if len(v) in (2, 4) else [v[0], v[1] + dy, *v[2:]]
+        return v
+    out = dict(box, page=new_page)
+    if "rect" in box:
+        out["rect"] = sh(box["rect"])
+    for k in ("spots", "cells"):
+        if box.get(k):
+            out[k] = [sh(v) for v in box[k]]
+    for k in ("marks", "circles"):
+        if box.get(k):
+            out[k] = {o: sh(v) for o, v in box[k].items()}
+    return out
+
+
+def _fill_long(page: pymupdf.Page, rect: pymupdf.Rect, text: str) -> bool:
+    for size in LONG_SIZES:
+        if page.insert_textbox(rect, text, fontname=FONT_NAME, fontsize=size, color=INK, lineheight=1.25) >= 0:
+            return True
+    return False
+
+
 def render_overlay(pdf: Path | bytes, title: str, rows: list[tuple[dict, str]]) -> bytes:
     doc = pymupdf.open(stream=pdf, filetype="pdf") if isinstance(pdf, bytes) else pymupdf.open(pdf)
+    # 1) 긴 글 칸: 글자를 8pt 까지 줄여도 안 들어가면 칸을 늘릴 높이를 정한다 (한 쪽을 넘게 늘려야 하면 별지)
+    grows: dict[int, list[tuple[float, float]]] = {}
+    grown: dict[int, float] = {}  # rows 번호 → 늘린 높이
+    for i, (spec, value) in enumerate(rows):
+        box, text = spec.get("box"), value.strip()
+        if spec["value_source"] not in WRITABLE or not text or not box or not _is_long(spec, box):
+            continue
+        if not 0 <= box.get("page", -1) < doc.page_count:
+            continue
+        rect = pymupdf.Rect(box["rect"])
+        delta = _long_grow(rect, text)
+        before = sum(d for _, d in grows.get(box["page"], []))  # 같은 쪽 위에서 먼저 늘린 높이
+        if 0 < delta and rect.y1 + before + delta <= doc[box["page"]].rect.height - PAGE_BOTTOM:
+            grows.setdefault(box["page"], []).append((rect.y1 - 2, delta))  # 아래 테두리 바로 위에서 자른다
+            grown[i] = delta
+    moves = None
+    if grows:
+        doc, moves = _relayout(doc, grows)
+        pdf = doc.tobytes()
     fonted: set[int] = set()
     leftovers: list[tuple[dict, str]] = []
     src = pymupdf.open(stream=pdf, filetype="pdf") if isinstance(pdf, bytes) else pymupdf.open(pdf)  # 옮겨 붙일 원본 글자
-    for spec, value in rows:
+    for i, (spec, value) in enumerate(rows):
         text = value.strip()
         if spec["value_source"] not in WRITABLE or not text:
             continue
         box = spec.get("box")
-        if not box or not 0 <= box.get("page", -1) < doc.page_count:
+        if not box or not 0 <= box.get("page", -1) < (src.page_count if not moves else 10**6):
             leftovers.append((spec, text))
             continue
+        if moves is not None:
+            r0 = pymupdf.Rect(box["rect"])
+            new_no, dy = moves(box["page"], (r0.y0 + r0.y1) / 2)
+            box = _moved_box(box, dy, new_no)
+            if i in grown:
+                box["rect"] = [box["rect"][0], box["rect"][1], box["rect"][2], box["rect"][3] + grown[i]]
         page = doc[box["page"]]
+        if _is_long(spec, box):
+            if page.number not in fonted:
+                _use_font(page)
+                fonted.add(page.number)
+            inner = pymupdf.Rect(box["rect"]) + (BOX_INSET, BOX_INSET, -BOX_INSET, -BOX_INSET)
+            if _fill_long(page, inner, text):
+                continue
         if page.number not in fonted:
             _use_font(page)
             fonted.add(page.number)

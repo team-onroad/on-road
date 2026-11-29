@@ -359,6 +359,10 @@ def to_fields(raw: list[dict], form_text: str | None) -> list[dict]:
             input_type = "text"
         guide = " ".join(str(f.get("guide") or "").split())[:200] or f"'{label}' 칸에 들어갈 내용을 적어요."
         example = " ".join(str(f.get("example") or "").split())[:80] or None
+        if input_type == "id_number" and not any(w in flat for w in ("주민", "외국인등록")):
+            input_type = "text"  # AI 가 '학번' · '사번' 같은 번호 칸을 주민등록번호로 읽어도 일반 칸으로
+        if input_type == "signature" and not any(w in flat for w in _SIGN_WORDS):
+            input_type = "text"
         if input_type == "account":
             source_kind, example = "user", None
         elif input_type in ("id_number", "signature") or any(w in flat for w in _ID_SENSITIVE + _SIGN_WORDS) or _sensitive(label):
