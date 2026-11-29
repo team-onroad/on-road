@@ -34,6 +34,9 @@ LATER_WORDS = ("건너뛰", "넘어가", "나중에", "패스", "몰라", "모�
 QUESTION_WORDS = (
     "뭐야", "뭐예요", "뭔가요", "뭔데", "뭐지", "어떻게", "어떡", "어때", "언제까지", "무슨", "왜", "되나요", "돼?",
     "할까", "될까", "일까", "인가요", "알려줘", "알려주", "가르쳐", "궁금",
+    # 설명 · 예시 부탁도 질문으로 (11/29: 이 서류에 관한 말이면 모두 답한다)
+    "설명해", "설명좀", "예시", "모르겠", "뜻이", "뜻은", "뭘써", "뭐써", "뭐라고", "얼마", "어디에", "어디서", "어디로", "누가",
+    "추천", "찾아줘", "알아봐",
 )
 # 짧은 칸 답이 이 말로 끝나고 띄어쓰기가 있으면 대화 문장일 수 있다 → 바로 적지 않고 "이렇게 적을까요?"로 확인
 
@@ -980,12 +983,18 @@ def _interview(
         return _response(db, user, doc, state, message="대리인 칸은 비워 둘게요.")
 
     if _is_question(msg) and spec.get("input_type") != "account":  # 계좌번호 답은 LLM 에 보내지 않는다
-        context = {"screen": "document", "document_title": doc.title, "field_label": spec["label"]}
-        routed = call_llm("route_message", doc_llm.route_message, w._check_route, msg, [], context)
-        if routed["route"] == "policy":
+        # 이 서류(또는 이 서류의 정책)에 관한 말이면 다른 곳으로 보내지 않고 여기서 답한다
+        hidden0 = doc_groups.hidden(doc)
+        # 다른 정책을 찾는 말은 정책 검색으로
+        if any(x in _flat(msg) for x in ("다른정책", "다른지원", "정책추천", "지원추천", "비슷한정책", "비슷한지원")):
             return _response(db, user, doc, state, route="policy", search_result=search(db, user, msg, today, rag))
-        if routed["route"] == "counsel":
-            return _response(db, user, doc, state, route="counsel", message=w.COUNSEL_MESSAGE)
+        if not doc_qa.related(msg, doc, specs, rows, current, hidden0):
+            context = {"screen": "document", "document_title": doc.title, "field_label": spec["label"]}
+            routed = call_llm("route_message", doc_llm.route_message, w._check_route, msg, [], context)
+            if routed["route"] == "policy" and doc_qa.policy_of(doc) is None:
+                return _response(db, user, doc, state, route="policy", search_result=search(db, user, msg, today, rag))
+            if routed["route"] == "counsel":
+                return _response(db, user, doc, state, route="counsel", message=w.COUNSEL_MESSAGE)
         # 서류에 대한 질문: 지금 칸 · 말에 나온 다른 칸 · 서류 전체 (필수 칸, 제출, 주의사항).
         # AI 에는 이 서류의 칸 목록 · 안내 · 예시 · 선택지 · 유의사항을 함께 넘기고, 양식에 없는 말을 지어내면 버린다.
         # 답이 될 값이 분명하면 "이렇게 적을까요?"로 확인 (바로 적지 않는다)

@@ -273,3 +273,29 @@ def test_family_change_in_settings_fills_open_documents(api, db_session, doc_llm
     by = {f["field_id"]: f for f in got["fields"]}
     assert (by["family1_relation"]["value"], by["family1_name"]["value"], by["family1_birth_date"]["value"]) == (
         "자녀", "이하늘", "2020.05.01")
+
+
+def test_doc_related_messages_are_answered_here(api, db_session, doc_llm):
+    """이 서류 · 이 서류의 정책에 관한 말은 정책 검색 · 상담으로 보내지 않고 서류 기준으로 답한다"""
+    user = _user(db_session)
+    doc_id = _open(api, db_session, user, "welfare-apply").json()["document_id"]
+    first = _say(api, user, doc_id)
+    doc_llm.route = {"route": "policy", "doc_hint": None}  # 라우터가 정책으로 보내도
+    for text in ("신청서 작성 방법 설명해줘", "이거 어디에 내?", "필수 칸 뭐야?", "부양의무자가 뭐야?", "예시 보여줘"):
+        r = _say(api, user, doc_id, text)
+        assert r["route"] == "field", (text, r)
+        assert r["message"] and "**" in r["message"], (text, r["message"])  # 중요한 말 굵게
+        assert r["question"]["field_id"] == first["question"]["field_id"]  # 적지 않고 지금 칸 유지
+    r = _say(api, user, doc_id, "신청서 작성 방법 설명해줘")
+    assert "\n" in r["message"] and "적는 순서" in r["message"]
+
+
+def test_other_policy_request_goes_to_search(api, db_session, doc_llm):
+    user = _user(db_session)
+    doc_id = _open(api, db_session, user, "welfare-apply").json()["document_id"]
+    first = _say(api, user, doc_id)
+    r = _say(api, user, doc_id, "다른 정책 추천해줘")
+    assert r["route"] == "policy"
+    got = api.get(f"/api/documents/{doc_id}?user_id={user.id}").json()
+    cur = next(f for f in got["fields"] if f["field_id"] == first["question"]["field_id"])
+    assert not cur["value"]  # 칸에 적지 않는다
