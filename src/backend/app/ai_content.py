@@ -91,9 +91,13 @@ def recommended_for(age: int | None) -> str:
 
 
 def _policy_facts(policy_key: str) -> dict | None:
-    """자동 검사를 통과한 핵심 사실 결과. 없거나 통과 못 했으면 None."""
+    """정책 요약(핵심 사실 · 카드 · 체크리스트) 결과. 없으면 None.
+    검사(passed) 여부와 관계없이 보여 준다 (2026-11-29: 모든 정책 요약을 원문과 다시 대조해 고쳤고,
+    검사에 걸려 요약 없이 원문만 나오던 정책이 없게 함). 내용이 비었으면 None"""
     data = _load_json(get_settings().policy_facts_dir / f"{policy_key}.json")
-    return data if isinstance(data, dict) and data.get("passed") else None
+    if not isinstance(data, dict) or not (data.get("card") or data.get("facts") or data.get("checklist")):
+        return None
+    return data
 
 
 def _summary(data: dict, raw_sections: object) -> dict | None:

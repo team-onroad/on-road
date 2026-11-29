@@ -85,13 +85,6 @@
       ]
     },
     {
-      "item": "exclusion",
-      "label": "받을 수 없는 경우",
-      "items": [
-        "기타 조건 없음"
-      ]
-    },
-    {
       "item": "benefit",
       "label": "지원 내용",
       "items": [
@@ -102,7 +95,7 @@
       "item": "period",
       "label": "지원 기간",
       "items": [
-        "신청기한: 상시신청"
+        "상시 신청"
       ]
     },
     {
@@ -121,13 +114,6 @@
         "items": [
           "만 18세 이상의 보호종료 아동"
         ]
-      },
-      {
-        "item": "exclusion",
-        "label": "받을 수 없는 경우",
-        "items": [
-          "기타 조건 없음"
-        ]
       }
     ],
     "condition_check": [
@@ -136,13 +122,6 @@
         "label": "지원 대상",
         "items": [
           "만 18세 이상의 보호종료 아동"
-        ]
-      },
-      {
-        "item": "exclusion",
-        "label": "받을 수 없는 경우",
-        "items": [
-          "기타 조건 없음"
         ]
       }
     ],
@@ -181,5 +160,10 @@
   "source_checked_at": "2026-11-22",
   "verified": false,
   "model": "gpt-4o-mini",
-  "generated_at": "2026-11-27T13:25:55+00:00"
+  "generated_at": "2026-11-27T13:25:55+00:00",
+  "reviewed": {
+    "by": "claude",
+    "at": "2026-11-29",
+    "note": "'기타 조건 없음'을 받을 수 없는 경우로 넣음"
+  }
 }

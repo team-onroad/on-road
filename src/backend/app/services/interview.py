@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app import answer_extract, profile_signal
 from app.crisis import CRISIS_CONTACTS, CRISIS_MESSAGE, is_crisis
 from app.doc_llm import DocLlm
+from app.errors import AppError
 from app.llm_client import call_llm
 from app.rag_client import SearchPolicies
 from app.schemas.chat import Contact
@@ -83,6 +84,11 @@ def _ro(word: str) -> str:
 
 # 양식 칸 이름을 말로 읽기 좋게 ("성 명" → 성명, "전화 :" → 전화, "E-mail" → 이메일)
 _SPACED_RE = re.compile(r"^(?:[가-힣] ){1,3}[가-힣]$")
+
+
+def _guide_text(spec: dict) -> str:
+    """대화용 안내: 화면용 굵게 표시(**)와 줄바꿈을 뺀 한 줄"""
+    return " ".join((spec.get("guide") or "").replace("**", "").split())
 
 
 def display_name(spec: dict) -> str:
@@ -260,7 +266,7 @@ def _question(row: DocumentField, spec: dict, pending: bool, confirm_text: str |
             text = f"'{name}'{_josa(name, '을', '를')} 알려 주세요."
             example = "(예: 2026.10.27)"
         else:
-            guide = (spec.get("guide") or "").strip()
+            guide = _guide_text(spec)
             at = guide.find(name) if len(name) >= 2 else -1
             if at >= 0:
                 # 안내 문장에 칸 이름이 들어 있으면 한 문장으로 ("본인 '주소'를 적어 주세요.", "본인 '전화번호'를 …")
@@ -285,7 +291,7 @@ def _question(row: DocumentField, spec: dict, pending: bool, confirm_text: str |
         text += f" {example}"
     return Question(
         field_id=row.field_id, label=spec["label"], text=text, input_type=spec.get("input_type", "text"),
-        options=options, items=w.confirm_items(spec), current_value=value or None, awaiting_confirm=confirm,
+        options=options, items=w.confirm_items(spec), items_easy=w.confirm_items_easy(spec), current_value=value or None, awaiting_confirm=confirm,
         can_skip=can_skip,
     )
 
@@ -481,6 +487,29 @@ def _handwrite_note(specs: dict) -> str:
     if signs:
         parts.append("이름 옆 (서명 또는 인) 자리에 서명하거나 도장을 찍어 주세요.")
     return " ".join(parts)
+
+
+def _check_answer_field(v: object) -> bool:
+    return isinstance(v, dict) and isinstance(v.get("answer"), str) and (v.get("value") is None or isinstance(v.get("value"), str))
+
+
+ANSWERED_MAX = 6
+
+
+def _answered_choices(rows: list[DocumentField], specs: dict, current: str) -> str:
+    """앞에서 적은 값 중 고르는 칸(관계 · 신청 구분 · 여부 등)만, 개인정보 칸(이름 · 주소 · 번호)은 넣지 않는다"""
+    out = []
+    for r in rows:
+        spec = specs.get(r.field_id)
+        if spec is None or r.field_id == current or not r.is_completed:
+            continue
+        value = w._value(r.segments).strip()
+        if not value or not (spec.get("options") or any(k in spec["label"] for k in ("관계", "구분", "여부", "유형"))):
+            continue
+        out.append(f"{display_name(spec)}: {value[:30]}")
+        if len(out) >= ANSWERED_MAX:
+            break
+    return ", ".join(out)
 
 
 def _is_question(text: str) -> bool:
@@ -701,10 +730,29 @@ def _interview(
             return _response(db, user, doc, state, route="policy", search_result=search(db, user, msg, today, rag))
         if routed["route"] == "counsel":
             return _response(db, user, doc, state, route="counsel", message=w.COUNSEL_MESSAGE)
-        # 칸에 대한 질문 ("여기엔 뭘 써?") → 안내만 하고 같은 칸을 다시 묻는다
-        tip = spec.get("guide") or "이 칸에 들어갈 내용을 알려 주세요."
+        # 칸에 대한 질문 ("여기엔 뭘 써?", "세대주가 엄마면 뭐라고 써?") → AI 가 칸 안내 · 예시로 답하고 같은 칸을 다시 묻는다.
+        # 답이 될 값이 분명하면 "이렇게 적을까요?"로 확인 (바로 적지 않는다)
+        field = {
+            "document_title": doc.title, "label": spec["label"], "section": spec.get("section"),
+            "guide": _guide_text(spec), "example": spec.get("example"), "options": spec.get("options"),
+            "answered": _answered_choices(rows, specs, current),
+        }
+        try:
+            out = call_llm("answer_field", doc_llm.answer_field, _check_answer_field, msg, field)
+            tip = out["answer"] or _guide_text(spec)
+            value = (out.get("value") or "").strip()
+        except AppError:  # AI 가 안 되면 양식 안내로
+            tip, value = _guide_text(spec), ""
+        tip = tip or "이 칸에 들어갈 내용을 알려 주세요."
         if spec.get("outline"):
             tip += f" ({' → '.join(spec['outline'])})"
+        if value and not spec.get("essay"):
+            options = spec.get("options") or []
+            if options and value not in options:
+                value = ""
+        if value and not spec.get("essay"):
+            state["confirm_text"] = {"field": current, "text": answer_extract.strip_tail(value)}
+        _save(db, doc, state)
         return _response(db, user, doc, state, message=tip)
 
     flat = _flat(msg)
@@ -837,7 +885,7 @@ def _interview(
         return _response(db, user, doc, state, message=f"'{normalized}'{_ro(normalized)} 적었어요.", field_row=row)
     if free_text and kind == "text" and _talk_like(normalized):  # 말끝·부탁("~로 해 줘")을 떼고도 문장이면
         # 일반 칸(기관명·관계 등)에 대화 문장: AI 가 답만 뽑고 "이렇게 적을까요?"로 확인. 못 뽑으면 다시 묻는다
-        field = {"label": spec["label"], "guide": spec.get("guide") or ""}
+        field = {"label": spec["label"], "guide": _guide_text(spec)}
         out = call_llm("extract_answer", doc_llm.extract_answer, _check_extract, msg, field)
         if not out["answer"]:
             name = display_name(spec)

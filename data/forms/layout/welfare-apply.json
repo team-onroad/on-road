@@ -2473,7 +2473,7 @@
    "id": "privacy_consent_1",
    "label": "개인정보 수집·이용 동의 (1. 수집·이용에 관한 사항)",
    "input_type": "checkbox",
-   "guide": "동의해야 급여를 신청할 수 있어요.",
+   "guide": "급여 신청과 조사에 내 개인정보 사용\n**동의해야 신청 가능**",
    "at": {
     "page": 1,
     "marks_xy": {
@@ -2490,7 +2490,7 @@
    "section": "개인정보 제3자 제공 동의",
    "input_type": "checkbox",
    "required": false,
-   "guide": "요금 감면을 대신 신청하려면 동의해요.",
+   "guide": "한전, 통신사, 가스공사 등에 성명, 주민번호, 주소, 연락처 제공\n**요금 감면 대신 신청할 때 필요**, 자격 상실 후 5년 보관",
    "at": {
     "page": 2,
     "marks_xy": {
@@ -2513,7 +2513,7 @@
    "section": "선택적 동의",
    "input_type": "checkbox",
    "required": false,
-   "guide": "원하면 동의해요. 동의하지 않아도 되지만 해당 신청이 안 될 수 있어요.",
+   "guide": "기초생활보장급여 신청 시 **차상위계층 지원도 함께 신청**\n급여가 전부 중지되면 차상위 지원으로 신청",
    "at": {
     "page": 2,
     "marks_xy": {
@@ -2536,7 +2536,7 @@
    "section": "선택적 동의",
    "input_type": "checkbox",
    "required": false,
-   "guide": "원하면 동의해요. 동의하지 않아도 되지만 해당 신청이 안 될 수 있어요.",
+   "guide": "차상위 지원 중 소득, 재산이 바뀌면 **기초생활보장급여 신청**",
    "at": {
     "page": 2,
     "marks_xy": {
@@ -2559,7 +2559,7 @@
    "section": "선택적 동의",
    "input_type": "checkbox",
    "required": false,
-   "guide": "원하면 동의해요. 동의하지 않아도 되지만 해당 신청이 안 될 수 있어요.",
+   "guide": "교육급여나 교육비 지원 하나만 신청해도 **둘 다 신청**",
    "at": {
     "page": 2,
     "marks_xy": {
@@ -2582,7 +2582,7 @@
    "section": "선택적 동의",
    "input_type": "checkbox",
    "required": false,
-   "guide": "원하면 동의해요. 동의하지 않아도 되지만 해당 신청이 안 될 수 있어요.",
+   "guide": "부모급여 받다가 만 2세가 되면 **양육수당 신청**",
    "at": {
     "page": 2,
     "marks_xy": {
@@ -2605,7 +2605,7 @@
    "section": "선택적 동의",
    "input_type": "checkbox",
    "required": false,
-   "guide": "원하면 동의해요. 동의하지 않아도 되지만 해당 신청이 안 될 수 있어요.",
+   "guide": "장애인연금 부가급여 심사에서 해당이 안 되면 **장애수당 신청**",
    "at": {
     "page": 2,
     "marks_xy": {
@@ -2628,7 +2628,7 @@
    "section": "선택적 동의",
    "input_type": "checkbox",
    "required": false,
-   "guide": "원하면 동의해요. 동의하지 않아도 되지만 해당 신청이 안 될 수 있어요.",
+   "guide": "사회복지공동모금회 등 서비스 연계에 **성명, 주소, 연락처 제공**",
    "at": {
     "page": 2,
     "marks_xy": {
@@ -2651,7 +2651,7 @@
    "section": "선택적 동의",
    "input_type": "checkbox",
    "required": false,
-   "guide": "원하면 동의해요. 동의하지 않아도 되지만 해당 신청이 안 될 수 있어요.",
+   "guide": "가족센터, 다문화가족지원센터 서비스 연계에 **성명, 주소, 생년월일, 휴대전화 제공**",
    "at": {
     "page": 2,
     "marks_xy": {
@@ -2674,7 +2674,7 @@
    "section": "선택적 동의",
    "input_type": "checkbox",
    "required": false,
-   "guide": "원하면 동의해요. 동의하지 않아도 되지만 해당 신청이 안 될 수 있어요.",
+   "guide": "맞춤형 급여 안내(복지멤버십)에 **금융, 신용, 보험 정보 활용**\n부모급여, 양육수당, 아동수당 신청 때만",
    "at": {
     "page": 2,
     "marks_xy": {
@@ -2697,7 +2697,7 @@
    "section": "유의사항",
    "input_type": "checkbox",
    "required": false,
-   "guide": "에너지바우처 안내를 읽었으면 확인해요.",
+   "guide": "전기, 가스, 난방비를 돕는 **에너지바우처는 따로 신청**\n읍면동 담당 부서 방문",
    "at": {
     "page": 2,
     "marks_xy": {

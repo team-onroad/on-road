@@ -68,24 +68,17 @@
       ]
     },
     {
-      "item": "exclusion",
-      "label": "받을 수 없는 경우",
-      "items": [
-        "제출서류 없음"
-      ]
-    },
-    {
       "item": "benefit",
       "label": "지원 내용",
       "items": [
-        "매월 최대 100천원 지급"
+        "학습지원비 매월 최대 10만 원 (학원비 영수증 제출)"
       ]
     },
     {
       "item": "period",
       "label": "지원 기간",
       "items": [
-        "신청기한: 상시신청"
+        "상시 신청"
       ]
     },
     {
@@ -104,13 +97,6 @@
         "items": [
           "가정위탁아동"
         ]
-      },
-      {
-        "item": "exclusion",
-        "label": "받을 수 없는 경우",
-        "items": [
-          "제출서류 없음"
-        ]
       }
     ],
     "condition_check": [
@@ -119,13 +105,6 @@
         "label": "지원 대상",
         "items": [
           "가정위탁아동"
-        ]
-      },
-      {
-        "item": "exclusion",
-        "label": "받을 수 없는 경우",
-        "items": [
-          "제출서류 없음"
         ]
       }
     ],
@@ -158,5 +137,10 @@
   "source_checked_at": "2026-11-22",
   "verified": false,
   "model": "gpt-4o-mini",
-  "generated_at": "2026-11-27T13:27:42+00:00"
+  "generated_at": "2026-11-27T13:27:42+00:00",
+  "reviewed": {
+    "by": "claude",
+    "at": "2026-11-29",
+    "note": "'제출서류 없음'을 받을 수 없는 경우로, 천원 단위 표기"
+  }
 }

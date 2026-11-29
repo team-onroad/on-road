@@ -63,14 +63,14 @@
       "item": "benefit",
       "label": "지원 내용",
       "items": [
-        "자립정착금 천만 원 지원(1회)"
+        "자립정착금 1,000만 원 (1회)"
       ]
     },
     {
       "item": "period",
       "label": "지원 기간",
       "items": [
-        "신청기한: 상시신청"
+        "상시 신청"
       ]
     },
     {
@@ -127,5 +127,10 @@
   "source_checked_at": "2026-11-22",
   "verified": false,
   "model": "gpt-4o-mini",
-  "generated_at": "2026-11-27T13:23:46+00:00"
+  "generated_at": "2026-11-27T13:23:46+00:00",
+  "reviewed": {
+    "by": "claude",
+    "at": "2026-11-29",
+    "note": "금액 표기"
+  }
 }

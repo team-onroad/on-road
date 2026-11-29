@@ -39,6 +39,9 @@ class DocumentCreate(BaseModel):
     form_id: Annotated[StrictStr, Field(min_length=1, max_length=100)] | None = None
     checklist_item_id: Annotated[StrictInt, Field(ge=1, le=INT_MAX)] | None = None
     context: str | None = None
+    # 체크리스트 서류 준비에서 켜 둔 신청 방식 (proxy: 대리 신청, mail: 우편·팩스, seizure: 압류방지통장).
+    # 보내면 서류 쓰기에 반영한다 (대리인 칸을 묻거나 비움, 압류방지통장 여부 칸). null 이면 그대로
+    situations: list[Literal["proxy", "mail", "seizure"]] | None = None
 
     @field_validator("context")
     @classmethod
@@ -149,6 +152,13 @@ class UserOnly(BaseModel):
 # ---------------- 응답 ----------------
 
 
+class NoticeEasy(BaseModel):
+    """유의사항 한 항목의 쉬운 정리 (낱말 위주 한두 줄, **굵게** 표시)"""
+
+    title: str
+    lines: list[str]
+
+
 class DocField(BaseModel):
     field_id: str
     label: str
@@ -164,6 +174,9 @@ class DocField(BaseModel):
     input_type: str
     options: list[str] | None  # 체크박스 칸 선택지. 앱은 고르게 하고 고른 것을 value 로 보낸다 (여러 개는 ", ")
     items: list[str] | None = None  # 유의사항 확인 칸: 읽고 하나씩 체크할 항목 전문 (다 체크하면 value "확인")
+    # items 와 같은 순서의 쉬운 정리: {"title": "내 정보 조회", "lines": ["...", "**5년 보관** 후 파기"]}. **굵게**
+    # 앱은 이걸 먼저 보여 주고 '원문 보기'를 누르면 items 의 같은 번호 원문을 편다. 없으면 null (원문만)
+    items_easy: list[NoticeEasy] | None = None
     value_source: ValueSource
     writable: bool  # false: handwrite·office (앱에서 입력·AI 도우미 없음, 진행률에서 제외)
     value: str
@@ -240,6 +253,7 @@ class Question(BaseModel):
     input_type: str
     options: list[str] | None  # 체크박스면 선택지 버튼
     items: list[str] | None = None  # 유의사항 확인: 항목 전문. 앱은 항목마다 체크박스, 다 체크하면 "확인"을 보낸다
+    items_easy: list[NoticeEasy] | None = None  # DocField.items_easy 와 같다
     current_value: str | None  # 미리 채운 값·AI 초안 (확인 질문일 때)
     awaiting_confirm: bool  # "네"면 이 값으로 완료
     can_skip: bool  # 필수가 아니면 "해당 없음"으로 넘길 수 있다
@@ -288,3 +302,18 @@ class InterviewResponse(BaseModel):
     search: SearchResponse | None
     contacts: list[Contact]
     profile_changes: list[ProfileChange] = []  # 답에서 찾은 프로필 변경 후보 (상담과 같음)
+
+
+ID_NUMBER_RE = r"^\d{6}-?\d{7}$"
+
+
+class FileRequest(BaseModel):
+    """내보낸 파일 받기 + 휴대폰에만 저장한 주민등록번호를 이번 한 번만 찍기.
+    private_values: {칸 field_id: 주민등록번호} (주민등록번호 칸만). 서버는 PDF 를 만들 때만 쓰고 저장 · 기록하지 않는다"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str
+    format: Literal["pdf", "docx"] = "pdf"
+    private_values: dict[Annotated[StrictStr, Field(max_length=100)], Annotated[StrictStr, Field(pattern=ID_NUMBER_RE)]] = Field(
+        default_factory=dict, max_length=20)

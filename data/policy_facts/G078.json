@@ -63,14 +63,14 @@
       "item": "benefit",
       "label": "지원 내용",
       "items": [
-        "가정위탁 종결 아동 10백만원 지급"
+        "자립정착금 1,000만 원"
       ]
     },
     {
       "item": "period",
       "label": "지원 기간",
       "items": [
-        "신청기한: 상시신청"
+        "상시 신청"
       ]
     },
     {
@@ -128,5 +128,10 @@
   "source_checked_at": "2026-11-22",
   "verified": false,
   "model": "gpt-4o-mini",
-  "generated_at": "2026-11-27T13:27:52+00:00"
+  "generated_at": "2026-11-27T13:27:52+00:00",
+  "reviewed": {
+    "by": "claude",
+    "at": "2026-11-29",
+    "note": "백만원 단위 표기"
+  }
 }

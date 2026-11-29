@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable
 
 from docwriter.prompts import (
+    ANSWER_FIELD_SYSTEM,
     ASSIST_SYSTEM,
     EXTRACT_ANSWER_SYSTEM,
     READ_FORM_SYSTEM,
@@ -195,6 +196,23 @@ def extract_answer(message: str, field: dict, generate: Generate | None = None) 
     ])
     answer = _text(out.get("answer")) if isinstance(out, dict) else ""
     return {"answer": answer[:200] or None}
+
+
+def answer_field(question: str, field: dict, generate: Generate | None = None) -> dict:
+    """칸에 대한 질문("여기 뭐 써?", "세대주가 엄마면?")에 답한다. field: document_title · label · section · guide ·
+    example · options · answered(앞에서 적은 선택형 값). → {"answer": str, "value": str | None}"""
+    system = ANSWER_FIELD_SYSTEM.format(
+        document_title=field.get("document_title") or "서류", label=field.get("label") or "",
+        section=field.get("section") or "없음", guide=field.get("guide") or "없음", example=field.get("example") or "없음",
+        options=", ".join(field.get("options") or []) or "없음", answered=field.get("answered") or "없음",
+    )
+    out = (generate or (lambda m: _openai_generate(m, max_tokens=300, quick=True)))([
+        {"role": "system", "content": system},
+        {"role": "user", "content": question},
+    ])
+    answer = _text(out.get("answer")) if isinstance(out, dict) else ""
+    value = _text(out.get("value")) if isinstance(out, dict) else ""
+    return {"answer": answer[:300], "value": value[:100] or None}
 
 
 # ---------------- 올린 양식 읽기 ----------------

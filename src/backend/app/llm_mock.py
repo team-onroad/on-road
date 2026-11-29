@@ -130,6 +130,13 @@ def extract_answer(message: str, field: dict) -> dict:
     return {"answer": text}
 
 
+def answer_field(question: str, field: dict) -> dict:
+    """규칙 기반: 양식 안내와 예시로 답한다 (값은 고르지 않는다)"""
+    guide = (field.get("guide") or "").strip() or "이 칸에 들어갈 내용을 적어요."
+    example = field.get("example")
+    return {"answer": f"{guide} (예: {example})" if example and "(예" not in guide else guide, "value": None}
+
+
 def read_form(form_text: str | None, images: list[str]) -> dict:
     """규칙 기반 (LLM_MODE=mock): PDF 글자에서 아는 칸 이름만 찾는다. 사진은 기본 칸 몇 개를 돌려준다"""
     known = [

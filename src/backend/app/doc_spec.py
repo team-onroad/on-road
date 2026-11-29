@@ -143,6 +143,52 @@ def _roomy(f) -> bool:
     return rect is None or (rect[2] - rect[0] >= 150 and rect[3] - rect[1] >= 20)
 
 
+# 헷갈리기 쉬운 칸: 누구를 기준으로 무엇을 쓰는지. 양식 안내가 칸 이름만 되풀이할 때 이 설명으로 바꾼다
+# (양식 안내에 이미 구체적인 설명 · 예시가 있으면 그대로 둔다)
+HELP_GUIDE = {
+    "세대주와의 관계": "주민등록등본의 세대주를 기준으로 이 사람이 세대주에게 누구인지 적어요. 내가 세대주면 '본인', 세대주가 엄마면 '자녀'.",
+    "신청인과의 관계": "신청인을 기준으로 이 사람이 신청인에게 누구인지 적어요. 신청인의 엄마면 '모', 형이면 '형'.",
+    "수급권자와의 관계": "수급권자를 기준으로 이 사람이 수급권자에게 누구인지 적어요. 수급권자의 엄마면 '모'.",
+    "청약자와의 관계": "청약하는 사람을 기준으로 이 사람이 누구인지 적어요. 청약자의 엄마면 '모'.",
+    "가구원 수": "주민등록등본에 함께 올라 있는 사람 수를 나를 포함해 적어요.",
+    "직업": "지금 하는 일을 적어요. 일을 안 하면 '무직', 학교에 다니면 '학생'.",
+    "예금주": "통장 주인 이름을 적어요. 통장 첫 장에 적힌 이름 그대로.",
+}
+HELP_EXAMPLE = {
+    "세대주와의 관계": "본인, 자녀, 배우자", "신청인과의 관계": "모, 형제, 배우자", "수급권자와의 관계": "모, 자녀",
+    "청약자와의 관계": "모, 자녀", "가구원 수": "3", "직업": "학생, 회사원, 무직",
+    "생년월일": "2005.03.15", "휴대전화": "010-1234-5678", "연락처": "010-1234-5678",
+}
+
+
+def _help_key(label: str) -> str | None:
+    flat = re.sub(r"\s|\d|\(예정\)", "", label or "")
+    for key in (*HELP_GUIDE, *HELP_EXAMPLE):
+        if flat == key.replace(" ", "") or flat.endswith(key.replace(" ", "")):
+            return key
+    return None
+
+
+def richer_guide(label: str, guide: str | None) -> str:
+    """안내가 칸 이름을 되풀이할 뿐이면 ("세대주와의 관계를 적어요.") 누구 기준인지 알려 주는 설명으로"""
+    guide = guide or ""
+    key = _help_key(label)
+    better = HELP_GUIDE.get(key) if key else None
+    if not better:
+        return guide
+    if "(예" in guide or "'" in guide:
+        return guide  # 양식 안내에 이미 예시 · 기준이 있다
+    plain = re.sub(r"\s", "", guide)
+    name = re.sub(r"\s", "", key)
+    if not plain or re.fullmatch(rf"(\(예정\))?{re.escape(name)}(을|를)적어요\.?", plain):
+        return ("입주한 뒤 " if "(예정)" in (label or "") else "") + better  # 칸 이름만 되풀이
+    if re.fullmatch(rf".{{1,12}}의{re.escape(name)}(을|를)적어요\.?", plain):
+        # "위탁부의 직업을 적어요." → 누구 것인지는 두고 설명 한 문장만 덧붙인다
+        extra = better.split(". ", 1)[1] if ". " in better else ""
+        return f"{guide.rstrip()} {extra}".strip()
+    return guide
+
+
 def from_form_spec(spec) -> list[dict]:
     """formguide FormSpec → 작성 칸. 민감·공무원 칸 구분은 formguide/validate.py 결과를 따른다"""
     fields = []
@@ -158,7 +204,8 @@ def from_form_spec(spec) -> list[dict]:
         source = "user" if is_account else "handwrite" if f.sensitive else f.value_source
         essay = source in WRITABLE and f.input_type == "text" and any(w in f.label for w in ESSAY_WORDS) and _roomy(f)
         fields.append(_field(
-            field_id=f.id, label=f.label, section=f.section, guide=f.guide, example=None if f.sensitive else f.example,
+            field_id=f.id, label=f.label, section=f.section, guide=richer_guide(f.label, f.guide),
+            example=None if f.sensitive else (f.example or HELP_EXAMPLE.get(_help_key(f.label))),
             multiline=essay, essay=essay, required=f.required, input_type="account" if is_account else f.input_type,
             value_source=source,
             profile_key=f.profile_key if source == "profile" else None, box=f.box,

@@ -55,14 +55,14 @@
       "item": "benefit",
       "label": "지원 내용",
       "items": [
-        "1명당 월 10,000원 제공"
+        "1명당 월 1만 원"
       ]
     },
     {
       "item": "period",
       "label": "지원 기간",
       "items": [
-        "신청기한: 반기별 신청 (연 2회)"
+        "반기별 신청 (연 2회)"
       ]
     },
     {
@@ -127,5 +127,10 @@
   "source_checked_at": "2026-11-22",
   "verified": false,
   "model": "gpt-4o-mini",
-  "generated_at": "2026-11-27T13:26:37+00:00"
+  "generated_at": "2026-11-27T13:26:37+00:00",
+  "reviewed": {
+    "by": "claude",
+    "at": "2026-11-29",
+    "note": "원 단위 표기"
+  }
 }

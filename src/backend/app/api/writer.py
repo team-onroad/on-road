@@ -10,6 +10,7 @@ from app.api.deps import DB, BodyUser, JsonBody, Today, openapi_body, validated_
 from app.doc_llm import DocLlm, get_doc_llm
 from app.rag_client import SearchPolicies, get_search_policies
 from app.schemas.writer import (
+    FileRequest,
     AssistRequest,
     AssistResponse,
     CheckResponse,
@@ -266,7 +267,29 @@ MEDIA = {
 )
 def download(target: QueryTarget, db: DB, format: Literal["pdf", "docx"] = "pdf") -> Response:
     _, doc = target
-    rows = service.file_rows(db, doc)
+    return _file_response(doc, service.file_rows(db, doc), format)
+
+
+@router.post(
+    "/documents/{document_id}/file",
+    summary="내보낸 파일 받기 + 휴대폰에 저장한 주민등록번호를 이번 파일에만 찍기 (서버에 저장하지 않음)",
+    response_class=Response,
+    responses={
+        200: {"content": {MEDIA["pdf"]: {}, MEDIA["docx"]: {}}},
+        404: {"description": NOT_FOUND},
+        409: {"description": "NOT_EXPORTED"},
+        422: {"description": "VALIDATION_ERROR"},
+    },
+    openapi_extra=openapi_body(FileRequest),
+)
+def download_with_private(target: BodyTarget, payload: JsonBody, db: DB) -> Response:
+    _, doc = target
+    body = _parse(FileRequest, payload)
+    rows = service.with_private_values(service.file_rows(db, doc), body.private_values)
+    return _file_response(doc, rows, body.format)
+
+
+def _file_response(doc: Document, rows: list, format: str) -> Response:
     if format == "docx":
         data = doc_export.render_docx(doc.title, rows)
     elif doc_export.has_layout(pdf := service.original_pdf(doc), rows):

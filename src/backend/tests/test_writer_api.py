@@ -25,6 +25,7 @@ class FakeDocLlm:
         self.assist: object = None
         self.extract: object = None
         self.form: object = None
+        self.answer: object = None
         self.error: Exception | None = None
         self.calls: list[tuple[str, tuple]] = []
 
@@ -52,8 +53,15 @@ class FakeDocLlm:
             raise self.error
         return self.form if self.form is not None else self._mock.read_form(form_text, images)
 
+    def answer_field(self, question, field):
+        self.calls.append(("answer_field", (question, field)))
+        if self.error is not None:
+            raise self.error
+        return self.answer if self.answer is not None else self._mock.answer_field(question, field)
+
     def as_llm(self) -> DocLlm:
-        return DocLlm(self.route_message, self.assist_field, self.extract_answer, self.read_form)
+        return DocLlm(self.route_message, self.assist_field, self.extract_answer, self.read_form,
+                      answer_field=self.answer_field)
 
 
 @pytest.fixture

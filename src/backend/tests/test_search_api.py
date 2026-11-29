@@ -181,7 +181,8 @@ def test_summary_from_policy_facts_file(api, db_session, rag, tmp_path, monkeypa
         "sections": [{"label": "지원 대상", "items": ["보호종료 후 5년 이내"]}],
         "notice": "담당 기관 확인", "verified": False,
     }
-    assert results["T101"]["summary"] is None
+    # 검사(passed)를 통과 못 한 요약도 보여 준다 (2026-11-29 전체 재검수 뒤 검사 조건 없앰)
+    assert results["T101"]["summary"]["sections"] == [{"label": "지원 대상", "items": ["보호종료 후 5년 이내"]}]
     assert results["T102"]["summary"] is None
 
 

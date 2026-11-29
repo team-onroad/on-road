@@ -357,9 +357,15 @@ def test_recommend_after_leave_policies_only_when_leaving_soon(api, db_session):
     def ids(u):
         return [i["policy_id"] for i in api.get(f"/api/users/{u.id}/recommended-policies").json()]
 
-    assert leaver.id not in ids(far)
     assert leaver.id in ids(near)
-    assert leaver.id not in ids(in_care)
+    # 지금 신청할 정책이 2개보다 적으면 퇴소 후 정책으로 채운다 ('퇴소하면 신청'으로 표시)
+    rec = {i["policy_id"]: i for i in api.get(f"/api/users/{far.id}/recommended-policies").json()}
+    assert leaver.id in rec and rec[leaver.id]["when_text"].endswith("신청")  # 퇴소일이 있으면 "3월 1일부터 신청"
+    assert leaver.id in ids(in_care)
+    # 지금 신청할 정책이 2개 이상이면 퇴소 후 정책은 넣지 않는다
+    for n in range(2):
+        make_policy(db_session, name=f"청년 지원 {n}", target_description="청년", support_amount="월 10만 원")
+    assert leaver.id not in ids(far)
 
 
 def test_eligibility_leave_part(api, db_session):

@@ -224,6 +224,20 @@ def confirm_items(spec: dict) -> list[str] | None:
     return [" ".join(item.split()) for item in box["items"]]
 
 
+def confirm_items_easy(spec: dict) -> list[dict] | None:
+    """유의사항 항목의 쉬운 정리. 원문 항목 수와 같을 때만 (번호가 어긋나지 않게)"""
+    items = confirm_items(spec)
+    easy = (spec.get("box") or {}).get("items_easy")
+    if not items or not isinstance(easy, list) or len(easy) != len(items):
+        return None
+    out = []
+    for e in easy:
+        if not isinstance(e, dict) or not isinstance(e.get("title"), str) or not isinstance(e.get("lines"), list):
+            return None
+        out.append({"title": e["title"], "lines": [x for x in e["lines"] if isinstance(x, str) and x.strip()]})
+    return out
+
+
 def _to_field(row: DocumentField, spec: dict) -> DocField:
     value = _value(row.segments)
     return DocField(
@@ -233,6 +247,7 @@ def _to_field(row: DocumentField, spec: dict) -> DocField:
         )},
         options=spec.get("options"),
         items=confirm_items(spec),
+        items_easy=confirm_items_easy(spec),
         writable=_writable(spec),
         value=value,
         segments=[Segment(**s) for s in row.segments],
@@ -421,7 +436,57 @@ def create(db: Session, user: User, body: DocumentCreate) -> tuple[Document, boo
     clear_stale(db, user)  # 오래된 서류의 개인정보를 새 서류로 가져오지 않게 먼저 비운다
     source_id, title, fields, policy_id = _resolve_source(db, body)
     item = _checklist_item(db, user, body.checklist_item_id)
-    return _get_or_create(db, user, body.source_type, source_id, title, fields, policy_id, item, body.context)
+    doc, created = _get_or_create(db, user, body.source_type, source_id, title, fields, policy_id, item, body.context)
+    if body.situations is not None and apply_situations(db, doc, set(body.situations)):
+        db.commit()
+        db.refresh(doc)
+    return doc, created
+
+
+SEIZURE_LABEL = "압류방지통장"
+
+
+def apply_situations(db: Session, doc: Document, situations: set[str]) -> bool:
+    """체크리스트에서 고른 신청 방식을 서류에 반영한다. 사용자가 서류에서 직접 답한 것은 건드리지 않는다
+    (체크리스트에서 넣은 값만 체크리스트를 따라 바꾼다). 내보낸 서류는 그대로. 바뀌었으면 True"""
+    from app.services import interview
+
+    if doc.status == "exported":
+        return False
+    state = dict(doc.interview or {})
+    mark = dict(state.get("from_checklist") or {})
+    rows = _rows(db, doc)
+    specs = _specs(doc)
+    changed = False
+    proxy = "proxy" in situations
+    proxy_rows = [r for r in rows if r.field_id in specs and interview._is_proxy(r.field_id, specs[r.field_id])]
+    if proxy_rows and (state.get("proxy") is None or "proxy" in mark) and state.get("proxy") != proxy:
+        state["proxy"] = proxy
+        mark["proxy"] = proxy
+        for r in proxy_rows:
+            if not proxy and not r.is_completed:  # 직접 신청: 대리인 칸은 비워 둔다 (대화에서 '아니요'와 같다)
+                r.is_completed, r.segments = True, []
+            elif proxy and r.is_completed and not _value(r.segments).strip():  # 대리 신청으로 바꿈: 비워 둔 칸을 다시 연다
+                r.is_completed = False
+        changed = True
+    seizure = "seizure" in situations
+    for r in rows:
+        spec = specs.get(r.field_id)
+        if spec is None or SEIZURE_LABEL not in spec["label"] or not spec.get("options"):
+            continue
+        yes = interview.yes_no_option(spec["options"], "네")
+        no = interview.yes_no_option(spec["options"], "아니")
+        want = yes if seizure else no
+        set_by_checklist = mark.get("seizure") is not None
+        if want and (not _value(r.segments).strip() or set_by_checklist) and _value(r.segments) != want:
+            r.segments = [{"text": want, "source": "user"}]
+            r.is_completed = True
+            mark["seizure"] = seizure
+            changed = True
+    if changed:
+        state["from_checklist"] = mark
+        doc.interview = state
+    return changed
 
 
 def upload(db: Session, user: User, body: DocumentUpload, doc_llm) -> tuple[Document, bool]:
@@ -909,7 +974,7 @@ def check(db: Session, user: User, doc: Document) -> CheckResponse:
             continue
         value = _value(r.segments)
         label = spec.get("easy_label") or spec["label"]  # 같은 이름 칸이 여럿이면 "대리인 성명"처럼
-        where = {"section": spec.get("section") or None, "how": spec.get("guide") or None,
+        where = {"section": spec.get("section") or None, "how": " ".join((spec.get("guide") or "").replace("**", "").split()) or None,
                  "example": _example_of(spec)}
         if not r.is_completed and not value.strip():
             problems.append(Problem(field_id=r.field_id, label=label, reason="required_empty" if spec["required"] else "not_completed",
@@ -1017,6 +1082,22 @@ def file_rows(db: Session, doc: Document) -> list[tuple[dict, str]]:
         db.commit()
     specs = _specs(doc)
     return [(specs[r.field_id], _value(r.segments)) for r in _rows(db, doc)]
+
+
+def with_private_values(rows: list[tuple[dict, str]], private: dict[str, str]) -> list[tuple[dict, str]]:
+    """휴대폰에만 둔 주민등록번호를 이번 파일에만 찍는다 (주민등록번호 칸만, DB 에는 쓰지 않음).
+    값 형식은 요청 검사(FileRequest)에서 확인했다. 칸이 없거나 주민등록번호 칸이 아니면 무시"""
+    if not private:
+        return rows
+    out = []
+    for spec, value in rows:
+        v = private.get(spec["field_id"])
+        if v and spec.get("input_type") == "id_number":
+            digits = re.sub(r"\D", "", v)
+            out.append(({**spec, "value_source": "user"}, f"{digits[:6]}-{digits[6:]}"))
+        else:
+            out.append((spec, value))
+    return out
 
 
 # ---------------- 상담 AI → 문서 AI 핸드오프 ----------------

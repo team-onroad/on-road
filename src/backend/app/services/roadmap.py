@@ -28,6 +28,7 @@ from app.services.saved_policies import receiving as receiving_policies
 from db.models import Policy, User
 
 BEFORE_LEAVE_STATUSES = ("in_care", "leaving_soon")
+RECOMMEND_MIN = 2  # 홈 추천이 이보다 적으면 퇴소 후 정책으로 채운다
 STAGE_TITLES = {
     "before_leave": "퇴소 전에 미리 신청",
     "at_leave": "퇴소하면 바로 신청",
@@ -390,6 +391,12 @@ def recommend(db: Session, user: User, today: date, limit: int = RECOMMEND_LIMIT
         # 사전신청도 신청이 60일 안에 열리는 것만
         pairs = [(g, i) for g, i in pairs
                  if g.stage != "before_leave" or (i.apply_from is not None and (i.apply_from - today).days <= SOON_LEAVE_DAYS)]
+        if len(pairs) < RECOMMEND_MIN:
+            # 지금 신청할 정책이 너무 적으면 나이 · 지역이 맞는(match) '퇴소하면 신청' 정책으로 채운다.
+            # 조건이 안 맞거나 확인이 필요한 정책은 넣지 않는다. 카드의 신청 시기(when_text)로 구분된다
+            later = [(g, i) for g in rm.stages for i in g.items
+                     if g.stage == "at_leave" and not i.receiving and i.eligibility == "match"]
+            pairs += later[: max(0, RECOMMEND_MIN - len(pairs)) + 1]
     for order, (group, item) in enumerate(pairs):
         cash = item.amount_won is not None
         unit = _UNIT.get(item.amount_cycle, "한 번") if cash else None

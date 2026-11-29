@@ -24,6 +24,8 @@ class DocLlm:
     read_form: Callable[..., dict] = llm_mock.read_form
     # 서류 속 위험 찾기: (규칙, PDF 글자, 쪽 이미지) → {"values": {...}, "findings": [{"rule_id", "status", "evidence"}]}
     read_risk: Callable[..., dict] = llm_mock.read_risk
+    # 칸에 대한 질문에 답하기: (질문, 칸 정보) → {"answer": str, "value": str | None}
+    answer_field: Callable[..., dict] = llm_mock.answer_field
 
 
 @lru_cache
@@ -34,7 +36,8 @@ def _real_doc_llm() -> DocLlm:
     from docwriter import llm
 
     # 대화 문장(길 찾기 · 일반 칸 답 뽑기)은 개인정보를 가린 뒤 보낸다 (app/pii.py)
-    return DocLlm(masked(llm.route_message), llm.assist_field, masked(llm.extract_answer), llm.read_form, llm.read_risk)
+    return DocLlm(masked(llm.route_message), llm.assist_field, masked(llm.extract_answer), llm.read_form, llm.read_risk,
+                  masked(llm.answer_field))
 
 
 def get_doc_llm() -> DocLlm:
@@ -43,4 +46,5 @@ def get_doc_llm() -> DocLlm:
         return _real_doc_llm()
     return DocLlm(
         llm_mock.route_message, llm_mock.assist_field, llm_mock.extract_answer, llm_mock.read_form, llm_mock.read_risk,
+        llm_mock.answer_field,
     )
