@@ -60,3 +60,13 @@ def test_private_id_only_on_resident_number_field():
             ({"field_id": "f2", "label": "주민등록번호", "input_type": "id_number", "value_source": "handwrite"}, "")]
     out = dict((spec["field_id"], v) for spec, v in with_private_values(rows, {"f1": "0408054123456", "f2": "0408054123456"}))
     assert out == {"f1": "", "f2": "040805-4123456"}
+
+
+def test_table_slot_essay_grows():
+    """표 구조로 찾은 칸(how=table_slot, 올린 장학금 신청서)도 서술형이면 늘린다. 체크 칸은 그대로"""
+    pdf = _form()
+    spec, text = _row([300, 100, 545, 160], TEXT)
+    spec["box"].update(how="table_slot", template_text=None)
+    page = pymupdf.open(stream=de.render_overlay(pdf, "t", [(spec, text), _row([300, 200, 545, 220], "국민", False)]))[0]
+    assert page.search_for("국민")[0].y0 > 230
+    assert not de._is_long(spec, {**spec["box"], "how": "checkbox"})

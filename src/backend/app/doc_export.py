@@ -760,12 +760,14 @@ def _fill_line(page: pymupdf.Page, rect: pymupdf.Rect, line: str, text: str, ali
 LONG_SIZES = (10, 9, 8, 7.5)
 PAGE_BOTTOM = 24  # 쪽 아래 여백 (pt)
 PAGE_TOP = 36  # 다음 쪽으로 옮긴 부분의 위 여백 (pt)
-_PLAIN_KEYS = ("how", "cells", "line", "template_text", "write_as", "suffix", "sign_mark", "cover")
+_PLAIN_KEYS = ("cells", "line", "template_text", "write_as", "suffix", "sign_mark", "cover")
 
 
 def _is_long(spec: dict, box: dict) -> bool:
     """늘릴 수 있는 칸: 서술형 칸(신청 사유 · 계획 등)이고, 안내 글자 · 체크 · 칸칸이 같은 특별한 모양이 없다"""
     if not spec.get("essay") or any(box.get(k) for k in _PLAIN_KEYS):
+        return False
+    if box.get("how") not in (None, "table_slot", "table_below"):  # 표 칸 · 표 아래 칸만 (줄 옆 · 체크 칸 제외)
         return False
     return pymupdf.Rect(box["rect"]).height >= 20
 
