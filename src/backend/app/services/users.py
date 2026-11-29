@@ -53,7 +53,7 @@ def to_response(user: User, today: date) -> UserResponse:
         district=user.district,
         family=[
             FamilyMemberOut(relation=m.relation, gender=m.gender, birth_date=m.birth_date,
-                            age=calc_age(m.birth_date, today))
+                            age=calc_age(m.birth_date, today), name=m.name)
             for m in user.family
         ],
         care_type=user.care_type,
@@ -67,7 +67,8 @@ def to_response(user: User, today: date) -> UserResponse:
 def _family_rows(members: list[FamilyMemberIn], today: date) -> list[FamilyMember]:
     for m in members:
         _check_birth_date(m.birth_date, today)
-    return [FamilyMember(relation=m.relation, gender=m.gender, birth_date=m.birth_date) for m in members]
+    return [FamilyMember(relation=m.relation, gender=m.gender, birth_date=m.birth_date, name=(m.name or "").strip() or None)
+            for m in members]
 
 
 def create_user(db: Session, data: UserCreate, today: date) -> User:

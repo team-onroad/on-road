@@ -34,6 +34,8 @@ def _fill_and_export(api, user, d):
     base = f"/api/documents/{d['document_id']}"
     values = {"주소": "인천광역시 남동구 구월로 12", "이메일": "minsu@example.com", "신청 방법": "방문"}
     for f in d["fields"]:
+        if f["is_completed"]:  # 내 정보로 채워 완료된 칸
+            continue
         value = values.get(f["label"], f["value"])
         r = api.patch(f"{base}/fields/{f['field_id']}?user_id={user.id}", json={"value": value, "is_completed": True})
         assert r.status_code == 200, r.text
@@ -120,6 +122,7 @@ def test_profile_change_keeps_hand_edited_value(api, db_session, doc_llm):
     doc_llm.form = {"title": "신청서", "fields": [{"label": "성명", "section": "신청인", "type": "text"}]}
     d = _up(api, user, build(), file_name="a.hwpx").json()
     fid = d["fields"][0]["field_id"]
+    api.patch(f"/api/documents/{d['document_id']}/fields/{fid}?user_id={user.id}", json={"is_completed": False})
     r = api.patch(f"/api/documents/{d['document_id']}/fields/{fid}?user_id={user.id}", json={"value": "홍길동"})
     assert r.status_code == 200, r.text
     api.patch(f"/api/users/{user.id}", json={"name": "정서현"})
@@ -138,6 +141,8 @@ def test_talk_mode_fixes_part_of_a_date(api, db_session, doc_llm):
     d = _up(api, user, build(), file_name="a.hwpx").json()
     birth = next(f for f in d["fields"] if f["label"] == "생년월일")
     assert birth["value"] == "2008.01.01"
+    reopen = f"/api/documents/{d['document_id']}/fields/{birth['field_id']}?user_id={user.id}"
+    assert api.patch(reopen, json={"is_completed": False}).status_code == 200  # 내 정보로 완료된 칸을 다시 열어 고친다
     url = f"/api/documents/{d['document_id']}/interview"
     r = api.post(url, json={"user_id": str(user.id)}).json()
     for _ in range(5):  # 표 구조로 앞쪽 칸(성명 등)도 생긴다: 생년월일 칸까지 '네'로 넘긴다

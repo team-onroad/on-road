@@ -23,6 +23,12 @@ def _say(api, user, doc_id, message=None):
     return res.json()
 
 
+def _reopen(api, user, doc_id, field_id):
+    """내 정보로 채워 완료된 칸을 다시 연다 (그 칸 답 처리를 보려고)"""
+    res = api.patch(f"/api/documents/{doc_id}/fields/{field_id}?user_id={user.id}", json={"is_completed": False})
+    assert res.status_code == 200, res.text
+
+
 def test_full_interview_fills_and_exports(api, db_session, doc_llm, clock):
     user = make_user(db_session, name="김민지", birth_date=date(2005, 3, 15), phone="01012345678")
     policy = make_policy(db_session, required_docs=[doc("장학금 신청서")])
@@ -31,14 +37,9 @@ def test_full_interview_fills_and_exports(api, db_session, doc_llm, clock):
     doc_id = _start(api, user, checklist_item_id=item_id)
 
     first = _say(api, user, doc_id)
-    assert first["question"]["field_id"] == "name"
-    assert first["question"]["awaiting_confirm"] is True  # 프로필로 미리 채운 값 확인
-    assert "'김민지'" in first["question"]["text"]
-    assert first["progress"] == {"completed": 0, "total": 7}
-
-    assert _say(api, user, doc_id, "네")["question"]["field_id"] == "birth"
-    assert _say(api, user, doc_id, "맞아요")["question"]["field_id"] == "phone"
-    address_q = _say(api, user, doc_id, "응")["question"]
+    # 내 정보(이름 · 생년월일 · 전화)는 이미 채워 완료 → 묻지 않고 주소부터
+    assert first["progress"] == {"completed": 3, "total": 7}
+    address_q = first["question"]
     assert (address_q["field_id"], address_q["awaiting_confirm"]) == ("address", False)
     assert address_q["text"].startswith("'사는 곳 주소' 칸에는")
 
@@ -197,7 +198,7 @@ def test_notice_confirm_and_handwrite_note(api, db_session, doc_llm, forms_dir, 
     assert _say(api, user, doc_id, "123 45")["message"].startswith("계좌번호를 다시")
     filled = _say(api, user, doc_id, "국민 123-456-789012 이요")
     assert filled["field"]["value"] == "123-456-789012"
-    q = _say(api, user, doc_id, "네")["question"]
+    q = filled["question"]  # 서명 성명은 내 이름으로 완료돼 묻지 않는다
     assert q["field_id"] == "notice_confirm"
     assert q["text"] == "유의사항 2가지를 끝까지 읽고 하나씩 체크해 주세요. 다 체크하면 '모두 확인했어요'를 눌러 주세요."
     assert q["items"] == items  # 줄이지 않은 전문 (앱이 항목마다 체크박스)
@@ -269,6 +270,7 @@ def test_text_field_without_answer_asks_again(api, db_session, doc_llm):
 def test_name_field_takes_only_the_name(api, db_session, doc_llm):
     user = make_user(db_session, name="김민지", phone="01012345678")
     doc_id = _start(api, user)
+    _reopen(api, user, doc_id, "name")
     _say(api, user, doc_id)
     assert _say(api, user, doc_id, "오늘 날씨 좋다")["message"] == "이름만 알려 주세요. (예: 홍길동)"
     r = _say(api, user, doc_id, "제 이름은 정서현입니다")
@@ -280,6 +282,7 @@ def test_name_field_takes_only_the_name(api, db_session, doc_llm):
 def test_renamed_name_field_and_card(api, db_session, doc_llm):
     user = make_user(db_session, name="김민지", phone="01012345678")
     doc_id = _start(api, user)
+    _reopen(api, user, doc_id, "name")
     assert "'김민지'" in _say(api, user, doc_id)["question"]["text"]
 
     r = _say(api, user, doc_id, "나 개명했는데 정서현으로 해줘")
@@ -291,6 +294,7 @@ def test_renamed_name_field_and_card(api, db_session, doc_llm):
 def test_noise_is_never_written(api, db_session, doc_llm):
     user = make_user(db_session, name="김민지", phone="01012345678")
     doc_id = _start(api, user)
+    _reopen(api, user, doc_id, "name")
     _say(api, user, doc_id)
     no = _say(api, user, doc_id, "아니")  # 미리 채운 이름에 "아니" → 바른 값을 묻는다
     assert no["field"] is None and no["message"] == "그럼 '이름'에 쓸 내용을 바르게 알려 주세요."
@@ -326,6 +330,7 @@ def test_one_word_sentence_goes_to_extract(api, db_session, doc_llm):
 def test_name_with_particle_is_cleaned(api, db_session, doc_llm):
     user = make_user(db_session, name="김민지", phone="01012345678")
     doc_id = _start(api, user)
+    _reopen(api, user, doc_id, "name")
     _say(api, user, doc_id)
     r = _say(api, user, doc_id, "정서현으로 해줘")
     assert (r["field"]["field_id"], r["field"]["value"]) == ("name", "정서현")

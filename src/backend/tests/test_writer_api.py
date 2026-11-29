@@ -141,8 +141,11 @@ def test_create_template_prefills_profile(api, db_session, doc_llm):
     assert _field(data, "phone")["value"] == "010-1234-5678"
     assert _field(data, "reason")["value"] == ""
     assert _field(data, "reason")["outline"] == ["지금 나의 상황", "장학금이 필요한 이유", "받게 되면 어디에 쓸지", "앞으로의 계획"]
-    assert data["progress"] == {"completed": 0, "total": 7}
-    assert data["next_field_id"] == "name"
+    # 내 정보로 채운 이름 · 생년월일 · 전화는 묻지 않고 완료 (11/29: 이미 등록한 정보는 다시 묻지 않음)
+    assert all(_field(data, f)["is_completed"] and _field(data, f)["auto_filled"] for f in ("name", "birth", "phone"))
+    assert _field(data, "reason")["auto_filled"] is False
+    assert data["progress"] == {"completed": 3, "total": 7}
+    assert data["next_field_id"] == "address"
 
 
 def test_create_is_get_or_create(api, db_session, doc_llm):
@@ -201,7 +204,7 @@ def test_reuses_completed_fields_from_other_document(api, db_session, doc_llm):
     assert address["value"] == "서울시 OO로 1"
     assert address["segments"][0]["source"] == "reused"
     assert address["reused_from"] == "장학금 신청서"
-    assert address["is_completed"] is False  # 가져와도 사용자가 확인하고 완료해야 함
+    assert (address["is_completed"], address["auto_filled"]) == (True, True)  # 다른 서류에서 가져온 내 칸은 다시 묻지 않음
 
 
 # ------------------------------------------------------------------ AI 도우미
@@ -277,8 +280,8 @@ def test_completed_field_is_locked(api, db_session, doc_llm):
 
     done = _patch(api, user, doc_id, "reason", value="사유", is_completed=True).json()
     assert done["field"]["is_completed"] is True
-    assert done["next_field_id"] == "name"
-    assert done["progress"]["completed"] == 1
+    assert done["next_field_id"] == "phone"  # 전화가 없는 사용자
+    assert done["progress"]["completed"] == 3  # 이름 · 생년월일(내 정보) + 사유
 
     _err(_assist(api, user, doc_id, "reason", "더 짧게"), 409, "FIELD_COMPLETED")
     _err(_patch(api, user, doc_id, "reason", value="바꿈"), 409, "FIELD_COMPLETED")
@@ -363,6 +366,7 @@ def test_check_lists_problems(api, db_session, doc_llm):
     data = _create(api, user).json()
     doc_id = data["document_id"]
     _patch(api, user, doc_id, "reason", value="[학교 이름]에서 공부하고 있습니다.", is_completed=True)
+    _patch(api, user, doc_id, "birth", is_completed=False)  # 내 정보로 채워 완료된 칸을 다시 열어 고친다
     _patch(api, user, doc_id, "birth", value="2005년 3월", is_completed=True)
 
     res = api.get(f"/api/documents/{doc_id}/check?user_id={user.id}").json()
@@ -371,7 +375,7 @@ def test_check_lists_problems(api, db_session, doc_llm):
     assert res["ready"] is False
     assert ("reason", "placeholder_left") in reasons
     assert ("birth", "invalid_format") in reasons
-    assert ("name", "not_completed") in reasons
+    assert ("address", "required_empty") in reasons
     _err(api.post(f"/api/documents/{doc_id}/export", json={"user_id": str(user.id)}), 422, "EXPORT_NOT_READY")
     _err(api.get(f"/api/documents/{doc_id}/file?user_id={user.id}"), 409, "NOT_EXPORTED")
 
@@ -428,6 +432,7 @@ def test_export_warns_about_different_values(api, db_session, doc_llm):
     first = _create(api, user).json()
     _complete_all(api, user, first, {"address": "서울시 A로 1"})
     second = _create(api, user, source_id="resume-form").json()
+    _patch(api, user, second["document_id"], "address", is_completed=False)
     _patch(api, user, second["document_id"], "address", value="서울시 B로 2")
     _complete_all(api, user, api.get(f"/api/documents/{second['document_id']}?user_id={user.id}").json())
 

@@ -112,6 +112,7 @@ class FamilyMember(Base):
     relation: Mapped[str] = mapped_column(String(10), nullable=False)  # child | sibling
     gender: Mapped[str | None] = mapped_column(String(10))  # male | female
     birth_date: Mapped[date] = mapped_column(Date, nullable=False)
+    name: Mapped[str | None] = mapped_column(String(20))  # 서류 가족 칸에 쓰는 이름 (선택)
     created_at: Mapped[datetime] = _created_at()
 
 

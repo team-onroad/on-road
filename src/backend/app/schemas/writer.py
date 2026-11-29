@@ -188,6 +188,28 @@ class DocField(BaseModel):
     completed_at: datetime | None
     can_undo: bool
     warnings: list[str]  # 남은 [대괄호 빈칸], 형식 오류 등. 완료·내보내기 전 표시
+    auto_filled: bool = False  # 내 정보 · 다른 서류 · 설정 가족에서 채운 값 그대로 (앱 '자동 입력')
+    group: str | None = None  # 반복 묶음 이름 ("가족사항")
+    group_row: int | None = None  # 묶음 안 줄 번호 (1부터)
+    hidden: bool = False  # 묶음 인원보다 뒤 줄: 화면 · 대화에서 빼고 PDF 에는 빈칸
+
+
+class DocGroup(BaseModel):
+    """반복 묶음: 양식 줄 수(max) 안에서 인원(count)만큼만 칸을 쓴다"""
+
+    name: str
+    max: int
+    min: int
+    count: int
+    family: bool  # 설정의 가족(자녀 · 동생)으로 채우는 묶음
+    asked: bool  # 대화에서 인원을 물어봤는지
+
+
+class GroupCount(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=60)
+    count: int = Field(ge=0, le=20)
 
 
 class DocProgress(BaseModel):
@@ -207,6 +229,7 @@ class DocumentResponse(BaseModel):
     progress: DocProgress
     next_field_id: str | None  # 아직 완료하지 않은 첫 쓰기 칸
     fields: list[DocField]
+    groups: list[DocGroup] = []
     notices: list[str]
     exported_at: datetime | None
     created_at: datetime

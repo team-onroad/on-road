@@ -23,6 +23,7 @@ from app.llm_client import call_llm
 from app.rag_client import SearchPolicies
 from app.schemas.chat import Contact
 from app.schemas.writer import InterviewRequest, InterviewResponse, Question
+from app.services import doc_groups, doc_qa
 from app.services import writer as w
 from app.services.policies import search
 from db.models import Document, DocumentField, User
@@ -112,8 +113,8 @@ def yes_no_option(options: list[str] | None, flat: str) -> str | None:
     if not options:
         return None
     flat = flat.rstrip(".!~?")
-    if len(options) == 1:  # 선택지가 하나뿐: '네' 면 그것
-        return options[0] if flat in YES_WORDS else None
+    if len(options) == 1:  # 선택지가 하나뿐: '네' 나 선택지 이름("확인")이면 그것
+        return options[0] if flat in YES_WORDS or flat == _flat(options[0]) else None
     for words, picks in ((YES_WORDS, _YES_OPTIONS), (NO_WORDS, _NO_OPTIONS)):
         if flat in words:
             hit = next((o for o in options if _flat(o) in picks), None)
@@ -682,7 +683,51 @@ def _talk_like(text: str) -> bool:
     return answer_extract.looks_sentence(text)
 
 
+def _merge_groups(state: dict, doc: Document) -> None:
+    """반복 묶음 정보(doc_groups 가 doc.interview 에 쓴 것)를 대화 상태에 옮긴다 (저장할 때 덮어쓰지 않게)"""
+    for k in ("groups", "group_hidden", "groups_asked", "auto_done"):
+        if k in (doc.interview or {}):
+            state[k] = (doc.interview or {})[k]
+
+
+def _group_to_ask(doc: Document, specs: dict, current: str) -> str | None:
+    """지금 칸이 아직 인원을 묻지 않은 반복 묶음의 칸이면 그 묶음 이름"""
+    gs = doc_groups.groups(specs)
+    where = doc_groups.row_number(specs[current], gs)
+    if where is None:
+        return None
+    asked = (doc.interview or {}).get("groups_asked") or []
+    return None if where[0] in asked else where[0]
+
+
+_PEOPLE_WORDS = ("가족", "가구원", "부양", "동의", "사람", "세대원")
+
+
+def _unit(base: str) -> str:
+    return "명" if any(x in base for x in _PEOPLE_WORDS) else "개"
+
+
+_COUNT_WORDS = {"한": 1, "하나": 1, "두": 2, "둘": 2, "세": 3, "셋": 3, "석": 3, "네": 4, "넷": 4, "다섯": 5, "여섯": 6,
+                "일곱": 7, "여덟": 8}
+
+
+def _count_answer(message: str) -> int | None:
+    """"두 명" · "2" · "엄마랑 동생 둘" · "없어요" · "혼자요" → 수"""
+    text = message.strip()
+    flat = _flat(text)
+    if any(x in flat for x in ("없어", "없음", "없습니다", "혼자", "해당없")) or flat in NO_WORDS:
+        return 0
+    m = re.search(r"(\d{1,2})", text)
+    if m:
+        return int(m.group(1))
+    for word, n in sorted(_COUNT_WORDS.items(), key=lambda kv: -len(kv[0])):
+        if re.search(rf"(?:^|\s){word}\s*(?:명|개|줄|분|사람|이요|요)?(?:\s|$|[.!])", text) and not (word == "네" and flat in ("네", "네요")):
+            return n
+    return None
+
+
 def _save(db: Session, doc: Document, state: dict) -> None:
+    _merge_groups(state, doc)
     doc.interview = dict(state)
     w._touch(doc)
     db.commit()
@@ -744,7 +789,7 @@ def _response(
     field = None
     if field_row is not None:
         db.refresh(field_row)
-        field = w._to_field(field_row, specs[field_row.field_id])
+        field = w.field_of(doc, field_row, specs[field_row.field_id])
 
     question, export, check = None, None, None
     if todo:
@@ -754,7 +799,25 @@ def _response(
             _save(db, doc, state)
         row = next(r for r in rows if r.field_id == current)
         confirm = state["confirm_text"] if (state["confirm_text"] or {}).get("field") == current else None
-        if _proxy_gate(state, current, specs[current]):
+        group = _group_to_ask(doc, specs, current)
+        if group is not None and not _proxy_gate(state, current, specs[current]):
+            if state.get("group_ask") != group:
+                state["group_ask"] = group
+                _save(db, doc, state)
+            g = doc_groups.groups(specs)[group]
+            size = g.max - g.first + 1
+            unit = _unit(group)
+            text = f"'{group}'에 적을 {'사람' if unit == '명' else '것'}이 몇 {unit}인가요? 양식에 {size}{unit}까지 있어요."
+            fam = len(getattr(user, "family", None) or []) if doc_groups.is_family(group) else 0
+            if fam:
+                text += f" 설정에 가족 {fam}명이 있어서 그 정보는 미리 넣어 둘게요."
+            if g.min == 0:
+                text += " 없으면 '없어요'라고 해 주세요."
+            question = Question(
+                field_id=current, label=group, text=text, input_type="number", options=None,
+                current_value=None, awaiting_confirm=False, can_skip=g.min == 0,
+            )
+        elif _proxy_gate(state, current, specs[current]):
             question = Question(
                 field_id=current, label="대리 신청", text=PROXY_QUESTION, input_type="text", options=["아니요", "예"],
                 current_value=None, awaiting_confirm=False, can_skip=False,
@@ -841,8 +904,10 @@ def _answered_profile_change(db: Session, user: User, doc: Document, res: Interv
 def _interview(
     db: Session, user: User, doc: Document, body: InterviewRequest, today: date, doc_llm: DocLlm, rag: SearchPolicies,
 ) -> InterviewResponse:
-    state = _state(doc)
     fill_today(db, w._rows(db, doc), w._specs(doc), today)
+    if w.prepare(db, user, doc):  # 반복 묶음 인원 · 미리 채운 칸 완료 (예전에 만든 서류도)
+        db.commit()
+    state = _state(doc)
     if body.message is None:
         return _response(db, user, doc, state)
 
@@ -860,6 +925,41 @@ def _interview(
     row = next(r for r in rows if r.field_id == current)
     spec = specs[current]
     state["current"] = current
+
+    # 반복 묶음 인원 질문에 대한 답 ("두 명", "엄마랑 동생", "없어요")
+    asking = _group_to_ask(doc, specs, current)
+    if asking is not None and state.get("group_ask") == asking and not _is_question(msg):
+        n = _count_answer(msg)
+        if n is None:
+            return _response(db, user, doc, state, message=f"몇 {_unit(asking)}인지 숫자로 알려 주세요. 없으면 '없어요'라고 해 주세요.")
+        before = {r.field_id for r in rows if r.is_completed}
+        n = doc_groups.set_count(db, user, doc, asking, n)
+        _merge_groups(state, doc)
+        state["group_ask"], state["current"], state["pending"] = None, None, None
+        _save(db, doc, state)
+        rows_after = w._rows(db, doc)
+        filled = [r for r in rows_after if r.field_id not in before and r.is_completed and w._value(r.segments).strip()]
+        text = f"{n}{_unit(asking)}으로 둘게요." if n else f"'{asking}' 칸은 비워 둘게요."
+        if filled:
+            text += " 설정에 등록한 가족 정보는 미리 넣어 뒀어요."
+        return _response(db, user, doc, state, message=text)
+
+    # 지금 칸이 아닌 칸에 바로 적기: "주소는 서울시 … 로 적어 줘"
+    hit = None if _is_question(msg) else doc_qa.directed(msg, specs, rows, current, doc_groups.hidden(doc))
+    if hit is not None:
+        fid, said = hit
+        trow, tspec = next(r for r in rows if r.field_id == fid), specs[fid]
+        normalized, retry = _normalize(tspec, said, today, w._value(trow.segments).strip())
+        name = display_name(tspec)
+        if normalized is None:
+            _save(db, doc, state)
+            return _response(db, user, doc, state, message=f"'{name}': {retry}")
+        if fid in state["skipped"]:
+            state["skipped"].remove(fid)
+        _complete(trow, [{"text": normalized, "source": "user"}])
+        _save(db, doc, state)
+        return _response(db, user, doc, state, message=f"'{name}' 칸에 '{normalized}'{_ro(normalized)} 적었어요.",
+                         field_row=trow)
 
     if _proxy_gate(state, current, spec):
         answer = None if _is_question(msg) else _proxy_answer(msg)
@@ -886,28 +986,40 @@ def _interview(
             return _response(db, user, doc, state, route="policy", search_result=search(db, user, msg, today, rag))
         if routed["route"] == "counsel":
             return _response(db, user, doc, state, route="counsel", message=w.COUNSEL_MESSAGE)
-        # 칸에 대한 질문 ("여기엔 뭘 써?", "세대주가 엄마면 뭐라고 써?") → AI 가 칸 안내 · 예시로 답하고 같은 칸을 다시 묻는다.
+        # 서류에 대한 질문: 지금 칸 · 말에 나온 다른 칸 · 서류 전체 (필수 칸, 제출, 주의사항).
+        # AI 에는 이 서류의 칸 목록 · 안내 · 예시 · 선택지 · 유의사항을 함께 넘기고, 양식에 없는 말을 지어내면 버린다.
         # 답이 될 값이 분명하면 "이렇게 적을까요?"로 확인 (바로 적지 않는다)
+        hidden = doc_groups.hidden(doc)
+        target, group = doc_qa.mentioned(msg, specs, rows, current, hidden)
+        target = target or current
+        tspec = specs[target]
+        ctx = doc_qa.context(doc, rows, specs, target, current, group)
         field = {
-            "document_title": doc.title, "label": spec["label"], "section": spec.get("section"),
-            "guide": _guide_text(spec), "example": spec.get("example"), "options": spec.get("options"),
-            "answered": _answered_choices(rows, specs, current),
+            "document_title": doc.title, "label": tspec["label"], "section": tspec.get("section"),
+            "guide": _guide_text(tspec), "example": tspec.get("example"), "options": tspec.get("options"),
+            "answered": _answered_choices(rows, specs, current), "document": ctx,
         }
         try:
             out = call_llm("answer_field", doc_llm.answer_field, _check_answer_field, msg, field)
-            tip = out["answer"] or _guide_text(spec)
+            tip = out["answer"]
             value = (out.get("value") or "").strip()
-        except AppError:  # AI 가 안 되면 양식 안내로
-            tip, value = _guide_text(spec), ""
+            if not tip or not doc_qa.grounded(tip, ctx, msg):
+                tip, value = doc_qa.compose(msg, ctx)["answer"], ""
+        except AppError:  # AI 가 안 되면 양식 정보로
+            tip, value = doc_qa.compose(msg, ctx)["answer"], ""
         tip = tip or "이 칸에 들어갈 내용을 알려 주세요."
-        if spec.get("outline"):
-            tip += f" ({' → '.join(spec['outline'])})"
-        if value and not spec.get("essay"):
-            options = spec.get("options") or []
+        if tspec.get("outline") and "→" not in tip:
+            tip += f" ({' → '.join(tspec['outline'])})"
+        if value and (tspec.get("essay") or not w._writable(tspec) or target in hidden):
+            value = ""
+        if value:
+            options = tspec.get("options") or []
             if options and value not in options:
                 value = ""
-        if value and not spec.get("essay"):
-            state["confirm_text"] = {"field": current, "text": answer_extract.strip_tail(value)}
+        if value:
+            if target != current:  # 다른 칸 값이면 그 칸으로 옮겨서 확인
+                state["current"], state["pending"] = target, None
+            state["confirm_text"] = {"field": target, "text": answer_extract.strip_tail(value)}
         _save(db, doc, state)
         return _response(db, user, doc, state, message=tip)
 

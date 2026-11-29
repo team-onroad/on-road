@@ -188,15 +188,27 @@ def _open(api, db_session, user, form_id):
     return api.post("/api/documents", json=body)
 
 
+
+def all_rows(api, user, data: dict) -> dict:
+    """반복 묶음을 양식 줄 수 전부로 늘린 서류 (모든 칸을 채워 보는 검사용)"""
+    for g in data.get("groups") or []:
+        if g["count"] != g["max"]:
+            r = api.patch(f"/api/documents/{data['document_id']}/groups?user_id={user.id}",
+                          json={"name": g["name"], "count": g["max"]})
+            assert r.status_code == 200, r.text
+            data = r.json()
+    return data
+
+
 @pytest.mark.parametrize("form_id", _form_ids())
 def test_every_form_fills_checks_exports_and_downloads(api, db_session, doc_llm, form_id):
     user = make_user(db_session, name="김민지", phone="01012345678")
     res = _open(api, db_session, user, form_id)
     assert res.status_code in (200, 201), res.text
-    data = res.json()
+    data = all_rows(api, user, res.json())
     doc_id = data["document_id"]
     for f in data["fields"]:
-        if not f["writable"]:
+        if not f["writable"] or f["is_completed"]:
             continue
         body = {"is_completed": True}
         if not f["value"]:

@@ -35,6 +35,7 @@ from app.schemas.writer import (
     ChecklistUpdate,
     CheckResponse,
     DocField,
+    DocGroup,
     DocProgress,
     DocumentCreate,
     DocumentList,
@@ -241,8 +242,51 @@ def confirm_items_easy(spec: dict) -> list[dict] | None:
     return out
 
 
-def _to_field(row: DocumentField, spec: dict) -> DocField:
+AUTO_PROFILE_KEYS = ("name", "birth_date", "phone", "age")  # 시 · 도만 아는 지역(region)은 묻는다
+
+
+def is_auto(row: DocumentField, spec: dict) -> bool:
+    """내 정보 · 다른 서류 · 설정 가족에서 채운 값 그대로인 칸 (앱에 '자동 입력' 표시)"""
+    return bool(row.segments) and bool(_value(row.segments).strip()) and all(
+        s.get("source") in ("profile", "reused") for s in row.segments) and spec.get("profile_key") != "region"
+
+
+def auto_complete(db: Session, doc: Document) -> int:
+    """미리 채운 값을 확인 질문 없이 완료로 둔다: 내 이름 · 생년월일 · 전화 · 나이, 다른 서류에서 가져온 내 칸.
+    지역(시 · 도만), 날짜(신청 날짜 등), 긴 글, 반복 묶음 칸(가족 2 …)은 그대로 묻는다. 완료한 칸 수"""
+    if doc.status == "exported":
+        return 0
+    from app.services import doc_groups
+
+    specs = _specs(doc)
+    gs = doc_groups.groups(specs)
+    state = dict(doc.interview or {})
+    done = set(state.get("auto_done") or [])  # 한 번 자동 완료한 칸 (사용자가 다시 열면 그대로 둔다)
+    n = 0
+    for r in _rows(db, doc):
+        spec = specs.get(r.field_id)
+        if (spec is None or r.field_id in done or r.is_completed or not _writable(spec) or spec.get("essay")
+                or not is_auto(r, spec)):
+            continue
+        reused = all(s.get("source") == "reused" for s in r.segments)
+        mine = spec.get("profile_key") in AUTO_PROFILE_KEYS and not reused
+        if not mine and not (reused and spec.get("input_type") != "date" and doc_groups.row_number(spec, gs) is None):
+            continue
+        r.is_completed = True
+        r.completed_at = func.now()
+        done.add(r.field_id)
+        n += 1
+    if n:
+        state["auto_done"] = sorted(done)
+        doc.interview = state
+    return n
+
+
+def _to_field(row: DocumentField, spec: dict, groups: dict | None = None, hidden: set[str] | None = None) -> DocField:
+    from app.services import doc_groups
+
     value = _value(row.segments)
+    where = doc_groups.row_number(spec, groups) if groups else None
     return DocField(
         **{k: spec[k] for k in (
             "field_id", "label", "easy_label", "section", "guide", "caution", "example", "outline",
@@ -261,6 +305,10 @@ def _to_field(row: DocumentField, spec: dict) -> DocField:
         completed_at=row.completed_at,
         can_undo=row.previous_segments is not None,
         warnings=_field_warnings(spec, value),
+        auto_filled=is_auto(row, spec),
+        group=where[0] if where else None,
+        group_row=where[1] if where else None,
+        hidden=row.field_id in (hidden or ()),
     )
 
 
@@ -292,9 +340,13 @@ def doc_spec_checked(doc: Document) -> bool:
 
 
 def to_response(db: Session, doc: Document) -> DocumentResponse:
+    from app.services import doc_groups
+
     rows = _rows(db, doc)
     specs = _specs(doc)
     progress, nxt = _progress(rows, specs)
+    gs = doc_groups.groups(specs)
+    hidden = doc_groups.hidden(doc)
     return DocumentResponse(
         document_id=doc.id,
         title=doc.title,
@@ -306,7 +358,8 @@ def to_response(db: Session, doc: Document) -> DocumentResponse:
         context=doc.context,
         progress=progress,
         next_field_id=nxt,
-        fields=[_to_field(r, specs[r.field_id]) for r in rows],
+        fields=[_to_field(r, specs[r.field_id], gs, hidden) for r in rows],
+        groups=[DocGroup(**g) for g in doc_groups.info(doc)],
         notices=_notices(doc),
         exported_at=doc.exported_at,
         created_at=doc.created_at,
@@ -553,6 +606,7 @@ def _get_or_create(
     if existing is not None:
         changed = sync_layout(db, existing)  # 양식 검수로 고친 칸 자리 · 새로 찾은 칸을 이미 만든 서류에도
         fill_from_others(db, user, existing)  # 다른 서류에서 그사이 쓴 내 정보로 빈 칸 채우기
+        changed = prepare(db, user, existing) or changed
         if item is not None and existing.checklist_item_id != item.id:
             existing.checklist_item_id = item.id
             changed = True
@@ -587,9 +641,20 @@ def _get_or_create(
         db.add(DocumentField(
             document_id=doc.id, field_id=spec["field_id"], sort_order=i, segments=segments, reused_from=reused_from,
         ))
+    db.flush()
+    prepare(db, user, doc)
     db.commit()
     db.refresh(doc)
     return doc, True
+
+
+def prepare(db: Session, user: User, doc: Document) -> bool:
+    """서류를 열 때: 반복 묶음 인원 정하기(설정 가족 채우기) → 미리 채운 칸 완료. 바뀌었으면 True (커밋은 부르는 쪽)"""
+    from app.services import doc_groups
+
+    changed = doc_groups.ensure(db, user, doc)
+    db.flush()
+    return auto_complete(db, doc) > 0 or changed
 
 
 # 양식 검수로 바뀌는 칸 모양 · 고르는 방식 (쓴 값은 그대로)
@@ -638,6 +703,22 @@ def sync_layout(db: Session, doc: Document, *, add_fields: bool = True) -> bool:
     if changed:
         doc.spec = spec
     return changed
+
+
+def set_group(db: Session, user: User, doc: Document, body) -> DocumentResponse:
+    """반복 묶음 인원 바꾸기. 줄인 줄의 값은 되돌리기에 남기고 빈칸으로 완료, 늘린 줄은 다시 연다"""
+    from app.services import doc_groups
+
+    if doc.status == "exported":
+        raise AppError(409, "DOCUMENT_EXPORTED", "내보낸 서류는 줄 수를 바꿀 수 없어요. 칸을 다시 열어 고쳐 주세요.")
+    try:
+        doc_groups.set_count(db, user, doc, body.name, body.count)
+    except KeyError:
+        raise AppError(404, "GROUP_NOT_FOUND", "그런 묶음이 없어요.") from None
+    _touch(doc)
+    db.commit()
+    db.refresh(doc)
+    return to_response(db, doc)
 
 
 def fill_from_others(db: Session, user: User, doc: Document) -> int:
@@ -781,7 +862,13 @@ def _field_response(db: Session, doc: Document, row: DocumentField, spec: dict) 
     db.refresh(row)
     db.refresh(doc)
     progress, nxt = _progress(_rows(db, doc), _specs(doc))
-    return FieldResponse(field=_to_field(row, spec), progress=progress, next_field_id=nxt, status=doc.status)
+    return FieldResponse(field=field_of(doc, row, spec), progress=progress, next_field_id=nxt, status=doc.status)
+
+
+def field_of(doc: Document, row: DocumentField, spec: dict) -> DocField:
+    from app.services import doc_groups
+
+    return _to_field(row, spec, doc_groups.groups(_specs(doc)), doc_groups.hidden(doc))
 
 
 def field_completed() -> AppError:

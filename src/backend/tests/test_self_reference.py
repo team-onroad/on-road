@@ -20,9 +20,16 @@ def test_self_reference(message, key):
     assert answer_extract.self_reference(message) == key
 
 
+def _reopen(api, user, doc_id, *fields):
+    """내 정보로 채워 완료된 칸을 다시 연다"""
+    for f in fields:
+        assert api.patch(f"/api/documents/{doc_id}/fields/{f}?user_id={user.id}", json={"is_completed": False}).status_code == 200
+
+
 def test_assist_fills_my_name_without_llm(api, db_session, doc_llm):
     user = make_user(db_session, name="김민지", phone="01012345678")
     doc_id = _create(api, user).json()["document_id"]
+    _reopen(api, user, doc_id, "name", "phone")
     res = _assist(api, user, doc_id, "name", "내 이름으로 적어줘").json()
     assert (res["action"], res["field"]["value"]) == ("draft", "김민지")
     res = _assist(api, user, doc_id, "phone", "제 번호로 해 주세요").json()
@@ -49,6 +56,7 @@ def test_assist_does_not_write_request_echo(api, db_session, doc_llm):
 def test_interview_fills_my_name(api, db_session, doc_llm):
     user = make_user(db_session, name="김민지", birth_date=date(2005, 3, 15))
     doc_id = _start(api, user)
+    _reopen(api, user, doc_id, "name")
     assert _say(api, user, doc_id)["question"]["field_id"] == "name"
     r = _say(api, user, doc_id, "내 이름으로 적어줘")
     assert (r["field"]["value"], r["field"]["is_completed"]) == ("김민지", True)
@@ -87,6 +95,7 @@ def test_policy_detail_lists_forms(api, db_session):
 def test_assist_today_for_date_field(api, db_session, doc_llm, clock):
     user = make_user(db_session)
     doc_id = _create(api, user).json()["document_id"]
+    _reopen(api, user, doc_id, "birth")
     res = _assist(api, user, doc_id, "birth", "오늘 날짜로 적어줘").json()
     assert res["action"] == "draft" and res["field"]["value"].count(".") == 2
 

@@ -5,7 +5,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.codes import USER_CARE_TYPES, USER_REGIONS, USER_STAGES, USER_STATUSES, USER_WORKS
 
@@ -105,6 +105,7 @@ class FamilyMemberIn(BaseModel):
     relation: Literal["child", "sibling"]
     gender: Literal["male", "female"] | None = None
     birth_date: date
+    name: str | None = Field(default=None, max_length=20)  # 서류 가족 칸에 쓰는 이름 (선택)
 
     _dates = field_validator("birth_date", mode="before")(_date_string_only)
 
@@ -120,6 +121,7 @@ class FamilyMemberOut(BaseModel):
     gender: Literal["male", "female"] | None
     birth_date: date
     age: int
+    name: str | None = None
 
 
 class UserCreate(BaseModel):

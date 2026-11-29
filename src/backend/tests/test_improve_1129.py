@@ -157,7 +157,7 @@ def test_private_id_number_is_printed_but_not_stored(api, db_session, doc_llm):
     data = _doc(api, db_session, user, "P001-apply")
     doc_id = data["document_id"]
     for f in data["fields"]:
-        if f["writable"]:
+        if f["writable"] and not f["is_completed"]:
             body = {"is_completed": True}
             if not f["value"]:
                 body["value"] = sample(f)

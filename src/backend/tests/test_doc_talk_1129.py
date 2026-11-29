@@ -1,0 +1,237 @@
+"""11/29 대화로 채우기 · 반복 묶음 (docs/doc-talk-1129.md)
+
+- 이미 등록한 정보(내 정보 · 다른 서류 · 설정 가족)는 다시 묻지 않는다
+- 서류에 대한 질문: 다른 칸 · 필수 칸 · 제출/주의사항을 이 서류 기준으로 답하고, 양식에 없는 말을 지어내면 버린다
+- 지금 칸이 아닌 칸에 바로 적기 ("주소는 … 로 적어 줘")
+- 반복 묶음(가족사항 · 부양의무자 · 급여계좌 …): 인원만큼만 칸, 줄이면 PDF 도 빈칸, 늘리면 값 복원
+36개 서류 모두 대화로 끝까지 채워 내보낸다.
+"""
+import json
+from datetime import date
+
+import pymupdf
+import pytest
+
+from app.services import doc_qa
+from app.services.interview import _count_answer
+from db.models import FamilyMember
+from tests.factories import make_user
+from tests.test_form_audit import FORMS, _open, _value
+from tests.test_writer_api import doc_llm  # noqa: F401  (fixture)
+
+
+def _form_ids():
+    return sorted(p.stem for p in FORMS.glob("*.json") if not p.stem.endswith((".extracted",)) and p.with_suffix(".pdf").exists())
+
+
+def _user(db_session, **kw):
+    user = make_user(db_session, name="정다온", phone="01055556666", birth_date=date(2001, 4, 2), **kw)
+    return user
+
+
+def _say(api, user, doc_id, message=None):
+    body = {"user_id": str(user.id)}
+    if message is not None:
+        body["message"] = message
+    r = api.post(f"/api/documents/{doc_id}/interview", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _answer(q: dict, f: dict | None, retry: str | None = None) -> str:
+    import re
+
+    if retry:  # 다시 물으면 안내에 있는 예시로
+        m = re.search(r"\(예: ?([^)]+)\)", retry)
+        if m:
+            return m.group(1).split(",")[0].strip()
+    if q["label"] == "대리 신청":
+        return "아니요"
+    if f is None:  # 반복 묶음 인원
+        return "1"
+    if q.get("awaiting_confirm"):
+        return "네"
+    if f.get("items"):
+        return "모두 확인했어요"
+    if f.get("options"):
+        return f["options"][0]
+    if f.get("essay"):
+        return "보호가 끝나고 혼자 살면서 생활비가 부족해서 신청합니다"
+    return _value(f)
+
+
+@pytest.mark.parametrize("form_id", _form_ids())
+def test_every_form_talks_to_the_end_without_asking_known_info(api, db_session, doc_llm, form_id):
+    user = _user(db_session)
+    data = _open(api, db_session, user, form_id).json()
+    doc_id = data["document_id"]
+    auto = {f["field_id"] for f in data["fields"] if f["auto_filled"] and f["is_completed"]}
+    groups = {g["name"] for g in data["groups"]}
+    by = {f["field_id"]: f for f in data["fields"]}
+    r = _say(api, user, doc_id)
+    seen: dict[str, int] = {}
+    for _ in range(600):
+        q = r["question"]
+        if q is None:
+            break
+        assert q["field_id"] not in auto, ("이미 채운 칸을 다시 물음", q)
+        key = f"{q['field_id']}|{q['label']}|{q['awaiting_confirm']}"
+        seen[key] = seen.get(key, 0) + 1
+        assert seen[key] <= 3, ("같은 질문 반복", q, r["message"])
+        f = None if q["label"] in groups and q["input_type"] == "number" and "몇" in q["text"] else by.get(q["field_id"])
+        r = _say(api, user, doc_id, _answer(q, f, r["message"] if seen[key] > 1 else None))
+    assert r["done"] is True, r
+    assert r["export"] is not None or r["check"] is not None
+    if r["export"] is None:  # 필수 칸이 '해당 없음'으로 빈 경우만 검사에 걸린다
+        assert r["check"]["problems"], r
+
+
+@pytest.mark.parametrize("form_id", _form_ids())
+def test_every_form_answers_questions_about_itself(api, db_session, doc_llm, form_id):
+    user = _user(db_session)
+    data = _open(api, db_session, user, form_id).json()
+    doc_id = data["document_id"]
+    first = _say(api, user, doc_id)
+    if first["question"] is None:
+        return
+    doc_llm.route = {"route": "field", "doc_hint": None}
+    # 서류 전체: 필수 칸
+    r = _say(api, user, doc_id, "꼭 다 채워야 돼?")
+    assert "필수 칸" in r["message"] and r["question"]["field_id"] == first["question"]["field_id"]
+    # 지금 칸이 아닌 칸을 이름으로 물으면 그 칸 기준으로
+    from app.services.interview import display_name
+
+    names = {}
+    for f in data["fields"]:
+        if f["writable"] and not f["group"] and not f["hidden"]:
+            names.setdefault(display_name(f), []).append(f["field_id"])
+    other = next((n for n, ids in names.items() if len(ids) == 1 and len(doc_qa.flat(n)) >= 3
+                  and ids[0] != first["question"]["field_id"] and "?" not in n and "귀하" not in n), None)
+    if other:
+        r = _say(api, user, doc_id, f"{other} 칸은 뭐 써?")
+        assert f"'{other}'" in r["message"], (other, r["message"])
+    # AI 가 양식에 없는 칸을 지어내면 버리고 양식 정보로 답한다
+    doc_llm.answer = {"answer": "'가상의 특별 칸'에 소득 금액을 적어요.", "value": None}
+    r = _say(api, user, doc_id, "여기 뭐 써?")
+    assert "가상의 특별 칸" not in r["message"]
+    doc_llm.answer = None
+    sent = json.dumps([a for n, a in doc_llm.calls if n == "answer_field"], ensure_ascii=False)
+    assert "01055556666" not in sent and "010-5555-6666" not in sent and "정다온" not in sent  # 개인정보 값은 보내지 않는다
+
+
+def test_known_info_is_completed_and_marked(api, db_session, doc_llm):
+    user = _user(db_session)
+    data = _open(api, db_session, user, "P001-apply").json()
+    auto = [f for f in data["fields"] if f["auto_filled"]]
+    assert auto and all(f["is_completed"] for f in auto if f["field_id"] != "region")
+    # 사용자가 다시 열면 다시 자동 완료하지 않는다
+    fid = auto[0]["field_id"]
+    api.patch(f"/api/documents/{data['document_id']}/fields/{fid}?user_id={user.id}", json={"is_completed": False})
+    again = api.get(f"/api/documents/{data['document_id']}?user_id={user.id}").json()
+    assert next(f for f in again["fields"] if f["field_id"] == fid)["is_completed"] is False
+
+
+def test_directed_fill_writes_other_field(api, db_session, doc_llm):
+    user = _user(db_session)
+    doc_id = api.post("/api/documents", json={"user_id": str(user.id), "source_type": "template",
+                                              "source_id": "scholarship"}).json()["document_id"]
+    q = _say(api, user, doc_id)["question"]
+    assert q["field_id"] == "address"
+    r = _say(api, user, doc_id, "소속은 온로드대학교 2학년으로 적어 줘")
+    assert r["field"]["field_id"] == "school" and r["field"]["value"] == "온로드대학교 2학년"
+    assert r["question"]["field_id"] == "address"  # 묻던 칸으로 돌아온다
+
+
+def test_group_count_hides_rows_and_restores(api, db_session, doc_llm):
+    user = _user(db_session)
+    data = _open(api, db_session, user, "welfare-apply").json()
+    doc_id = data["document_id"]
+    fam = next(g for g in data["groups"] if g["name"] == "가족사항")
+    assert (fam["max"], fam["count"]) == (4, 1)
+    url = f"/api/documents/{doc_id}/groups?user_id={user.id}"
+    d = api.patch(url, json={"name": "가족사항", "count": 3}).json()
+    f3 = f"/api/documents/{doc_id}/fields/family3_name?user_id={user.id}"
+    assert api.patch(f3, json={"value": "박지영"}).status_code == 200
+    d = api.patch(url, json={"name": "가족사항", "count": 2}).json()
+    row3 = next(f for f in d["fields"] if f["field_id"] == "family3_name")
+    assert (row3["hidden"], row3["value"], row3["group"], row3["group_row"]) == (True, "", "가족사항", 3)
+    d = api.patch(url, json={"name": "가족사항", "count": 3}).json()
+    row3 = next(f for f in d["fields"] if f["field_id"] == "family3_name")
+    assert (row3["hidden"], row3["value"], row3["is_completed"]) == (False, "박지영", False)
+    over = api.patch(url, json={"name": "가족사항", "count": 9}).json()
+    assert next(g for g in over["groups"] if g["name"] == "가족사항")["count"] == 4
+    assert api.patch(url, json={"name": "없는 묶음", "count": 1}).status_code == 404
+
+
+def test_group_rows_beyond_count_are_blank_in_pdf(api, db_session, doc_llm):
+    from tests.test_form_audit import all_rows  # noqa: F401
+
+    user = _user(db_session)
+    data = _open(api, db_session, user, "lease-orphan-apply").json()
+    doc_id = data["document_id"]
+    for f in data["fields"]:
+        if f["writable"] and not f["is_completed"]:
+            body = {"is_completed": True, "value": f["value"] or _value(f)}
+            assert api.patch(f"/api/documents/{doc_id}/fields/{f['field_id']}?user_id={user.id}", json=body).status_code == 200
+    assert api.post(f"/api/documents/{doc_id}/export", json={"user_id": str(user.id)}).status_code == 200
+    pdf = pymupdf.open(stream=api.get(f"/api/documents/{doc_id}/file?format=pdf&user_id={user.id}").content, filetype="pdf")
+    spec = {f["field_id"]: f for f in data["fields"]}
+    rect = pymupdf.Rect(json.loads((FORMS / "lease-orphan-apply.json").read_text(encoding="utf-8"))["fields"][
+        [x["id"] for x in json.loads((FORMS / "lease-orphan-apply.json").read_text(encoding="utf-8"))["fields"]].index("family2_name")]["box"]["rect"])
+    assert spec["family2_name"]["hidden"] is True
+    page = json.loads((FORMS / "lease-orphan-apply.json").read_text(encoding="utf-8"))
+    p = next(x for x in page["fields"] if x["id"] == "family2_name")["box"]["page"]
+    words = [w for w in pdf[p].get_text("words", clip=rect)]
+    assert not any("홍길동" in w[4] for w in words)
+
+
+def test_family_from_settings_fills_rows(api, db_session, doc_llm):
+    user = _user(db_session)
+    db_session.add(FamilyMember(user_id=user.id, relation="child", gender="female", birth_date=date(2020, 5, 1), name="이하늘"))
+    db_session.commit()
+    data = _open(api, db_session, user, "child-foster-apply").json()
+    by = {f["field_id"]: f for f in data["fields"]}
+    assert next(g for g in data["groups"] if g["name"] == "가족관계")["count"] == 1
+    assert (by["family1_relation"]["value"], by["family1_name"]["value"], by["family1_birth_date"]["value"]) == (
+        "자녀", "이하늘", "2020.05.01")
+    assert all(by[f]["auto_filled"] and by[f]["is_completed"] for f in ("family1_relation", "family1_name", "family1_birth_date"))
+    assert by["family1_occupation"]["is_completed"] is False  # 모르는 칸만 묻는다
+
+
+def test_group_question_in_talk(api, db_session, doc_llm):
+    user = _user(db_session)
+    db_session.add(FamilyMember(user_id=user.id, relation="child", gender="male", birth_date=date(2021, 1, 1)))
+    db_session.commit()
+    data = _open(api, db_session, user, "lease-orphan-apply").json()
+    doc_id = data["document_id"]
+    r = _say(api, user, doc_id)
+    for _ in range(40):
+        q = r["question"]
+        if q["label"] == "가족사항":
+            break
+        f = next(x for x in data["fields"] if x["field_id"] == q["field_id"]) if q["label"] != "대리 신청" else None
+        r = _say(api, user, doc_id, _answer(q, f) if f else "아니요")
+    assert q["label"] == "가족사항" and "몇 명" in q["text"] and "설정에 가족 1명" in q["text"]
+    r = _say(api, user, doc_id, "딸이랑 엄마 두 명")
+    assert r["message"].startswith("2명으로 둘게요.")
+    got = api.get(f"/api/documents/{doc_id}?user_id={user.id}").json()
+    by = {f["field_id"]: f for f in got["fields"]}
+    assert by["family1_gender"]["value"] == "남" and by["family3_name"]["hidden"] is True
+    assert r["question"]["field_id"] in {"family1_name", "family1_relation", "family2_name"}
+
+
+@pytest.mark.parametrize("text, n", [
+    ("두 명", 2), ("2", 2), ("3명이요", 3), ("딸이랑 엄마 두 명", 2), ("없어요", 0), ("혼자 살아요", 0), ("한 명", 1),
+    ("넷", 4), ("네", None), ("세대주랑", None), ("잘 모르겠어요", None),
+])
+def test_count_answer(text, n):
+    assert _count_answer(text) == n
+
+
+def test_grounded_rejects_unknown_quotes():
+    ctx = {"title": "신청서", "notes": [], "fields": [{"name": "성명", "section": None}], "groups": [],
+           "target": {"name": "성명", "guide": "이름", "options": None, "outline": None}, "progress": {"required_left": []},
+           "handwrite": []}
+    assert doc_qa.grounded("'성명'에 이름을 적어요.", ctx, "q")
+    assert not doc_qa.grounded("'소득 금액' 칸에 적어요.", ctx, "q")
+    assert doc_qa.grounded("'해당 없음'이라고 하세요.", ctx, "q")

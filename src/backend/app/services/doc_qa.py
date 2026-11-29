@@ -1,0 +1,282 @@
+"""대화로 채우기에서 서류에 대한 질문 · 다른 칸 이야기.
+
+- mentioned: 말 속에 나온 이 서류의 칸 (지금 칸이 아니어도). 반복 묶음은 "부양의무자 성명" 처럼 묶음 이름으로
+- context: AI 에 넘길 이 서류 정보 (칸 이름 · 묶음 · 필수 여부 · 안내 · 예시 · 선택지 · 적었는지 · 양식 유의사항).
+  적은 값은 고르는 칸 값만 넣는다 (이름 · 주소 · 번호 같은 개인정보는 보내지 않는다)
+- compose: AI 를 못 쓸 때(목 · 오류 · 근거 없는 답) 양식 정보만으로 만드는 답
+- grounded: AI 답의 '따옴표 속 말'이 양식 정보에 있는지 (없는 칸 · 기준을 지어내면 버린다)
+"""
+from __future__ import annotations
+
+import re
+
+from app import ai_content
+from app.services import doc_groups
+from app.services import writer as w
+
+_STRIP = re.compile(r"[\s:*·.,()（）\[\]{}'\"!?~\-_/]")
+_GENERIC = {"성명", "이름", "주소", "전화번호", "연락처", "관계", "생년월일", "직업", "비고", "휴대전화", "휴대전화번호"}
+ALWAYS_OK = {"해당 없음", "해당없음", "나중에", "네", "예", "아니요", "아니오", "확인", "좋아", "모두 확인했어요"}
+FIELDS_MAX = 80
+
+
+def flat(text: str) -> str:
+    return _STRIP.sub("", text or "")
+
+
+def _name(spec: dict) -> str:
+    from app.services.interview import display_name
+
+    return display_name(spec)
+
+
+def _names(spec: dict) -> list[str]:
+    """칸을 부르는 이름들: 쉬운 이름, 양식 이름, 괄호 뺀 양식 이름 ("소속(학교·학년)" → "소속")"""
+    out = [_name(spec), spec["label"].replace("*", "").strip().rstrip(":"), re.sub(r"\(.*?\)", "", spec["label"]).strip().rstrip(":")]
+    return [n for i, n in enumerate(out) if n and len(flat(n)) >= 2 and n not in out[:i]]
+
+
+def _base_flat(base: str) -> str:
+    return flat(re.sub(r"\(.*?\)", "", base))
+
+
+def mentioned(message: str, specs: dict, rows: list, current: str | None,
+              hidden: set[str] = frozenset()) -> tuple[str | None, str | None]:
+    """(칸 아이디, 묶음 이름). 칸을 못 찾고 묶음만 말했으면 (그 묶음 첫 칸, 묶음 이름)"""
+    msg = flat(message)
+    gs = doc_groups.groups(specs)
+    hidden_ids = set(hidden)
+    by_row = {r.field_id: r for r in rows}
+
+    def visible(fid: str) -> bool:
+        return fid not in hidden_ids
+
+    # 묶음 이름이 나오면 그 묶음 안에서
+    for base, g in sorted(gs.items(), key=lambda kv: -len(_base_flat(kv[0]))):
+        bf = _base_flat(base)
+        if len(bf) < 2 or bf not in msg:
+            continue
+        n = re.search(re.escape(bf) + r"(\d+)", msg)
+        k = g.first + int(n.group(1)) - 1 if n and (g.first + int(n.group(1)) - 1) in g.rows else None
+        order = [k] if k else sorted(g.rows)
+        names = sorted({flat(_name(specs[f])) for f in g.rows[g.first]}, key=len, reverse=True)
+        hit_name = next((nm for nm in names if len(nm) >= 2 and nm in msg.replace(bf, "", 1)), None)
+        if hit_name:
+            for kk in order:
+                for fid in g.rows[kk]:
+                    if flat(_name(specs[fid])) == hit_name and visible(fid):
+                        return fid, None
+        return g.rows[k or g.first][0], base  # 묶음 전체를 물었다
+    # 묶음이 아닌 칸: 칸 이름이 말에 들어 있으면 (긴 이름 먼저). 흔한 이름이 여러 칸이면 지금 칸 · 첫 칸
+    cands = []
+    for fid, spec in specs.items():
+        if doc_groups.row_number(spec, gs) is not None:
+            continue
+        for nm in {flat(n) for n in _names(spec)}:
+            if nm in msg:
+                cands.append((len(nm), fid, nm))
+    if not cands:
+        return None, None
+    cands.sort(key=lambda c: -c[0])
+    best = cands[0][2]
+    same = [c[1] for c in cands if c[2] == best]
+    if current in same:
+        return current, None
+    if best in _GENERIC and len(same) > 1:
+        return same[0], None
+    return same[0], None
+
+
+def _state_word(row, spec, hidden: set[str]) -> str:
+    if row.field_id in hidden:
+        return "안 씀"
+    value = w._value(row.segments).strip()
+    if not w._writable(spec):
+        return "출력 후 직접"
+    if row.is_completed and not value:
+        return "비워 둠"
+    if value and w.is_auto(row, spec):
+        return "자동 입력"
+    return "적음" if row.is_completed else ("채우는 중" if value else "빈칸")
+
+
+def context(doc, rows: list, specs: dict, target: str, current: str | None, group: str | None = None) -> dict:
+    gs = doc_groups.groups(specs)
+    hidden = doc_groups.hidden(doc)
+    counts = doc_groups.counts(doc)
+    fields, seen_rows = [], set()
+    req_total = req_done = 0
+    left = []
+    for r in rows:
+        spec = specs.get(r.field_id)
+        if spec is None or spec.get("value_source") == "office":
+            continue
+        where = doc_groups.row_number(spec, gs)
+        if w._writable(spec) and spec.get("required") is True and r.field_id not in hidden:
+            req_total += 1
+            if r.is_completed:
+                req_done += 1
+            else:
+                left.append(_label(spec, where))
+        if where is not None and where[1] != 1:
+            continue  # 반복 묶음은 첫 줄만 (몇 줄까지 있는지는 groups 에)
+        if where is not None:
+            seen_rows.add(where[0])
+        item = {"id": r.field_id, "name": _name(spec), "section": where[0] if where else (spec.get("section") or None),
+                "required": spec.get("required") is True, "state": _state_word(r, spec, hidden)}
+        if spec.get("options"):
+            item["options"] = spec["options"][:12]
+            if r.is_completed and w._value(r.segments).strip():
+                item["value"] = w._value(r.segments).strip()[:40]  # 고르는 칸 값만
+        fields.append(item)
+    tspec = specs[target]
+    twhere = doc_groups.row_number(tspec, gs)
+    notes = []
+    if doc.source_type == "policy_form":
+        form = ai_content.load_form(w.form_id_of(doc))
+        notes = list(form.notes) if form is not None else []
+    return {
+        "title": doc.title,
+        "notes": notes[:8],
+        "fields": fields[:FIELDS_MAX],
+        "groups": [{"name": g.base, "max": g.max - g.first + 1, "count": counts.get(g.base, g.max - g.first + 1)}
+                   for g in gs.values()],
+        "target": {
+            "id": target, "name": _name(tspec), "section": twhere[0] if twhere else tspec.get("section"),
+            "row": twhere[1] if twhere else None, "guide": " ".join((tspec.get("guide") or "").replace("**", "").split()),
+            "example": tspec.get("example"), "options": tspec.get("options"), "required": tspec.get("required") is True,
+            "handwrite": not w._writable(tspec), "essay": bool(tspec.get("essay")), "outline": tspec.get("outline"),
+            "input_type": tspec.get("input_type"),
+        },
+        "is_current": target == current,
+        "group": None if group is None or group not in gs else {
+            "name": group, "max": gs[group].max - gs[group].first + 1,
+            "fields": [_name(specs[f]) + ("(출력 후 직접)" if not w._writable(specs[f]) else "")
+                       for f in gs[group].rows[gs[group].first]],
+            "required": any(specs[f].get("required") is True for f in gs[group].rows[gs[group].first]),
+        },
+        "progress": {"required_total": req_total, "required_done": req_done, "required_left": left[:8]},
+        "handwrite": sorted({_name(s) for s in specs.values() if s.get("value_source") == "handwrite"})[:6],
+    }
+
+
+def _label(spec: dict, where) -> str:
+    return f"{where[0]} {where[1]} {_name(spec)}" if where else _name(spec)
+
+
+_DOC_WORDS = ("다채워", "다써", "다적", "필수", "꼭써", "꼭적", "꼭채", "몇개", "얼마나남", "남은칸", "뭐가남", "빠진")
+_SUBMIT_WORDS = ("제출", "어디로", "어디에내", "어디서내", "주의", "유의", "조심", "언제까지", "마감", "같이내")
+
+
+def kind(question: str) -> str:
+    q = flat(question)
+    if any(x in q for x in _DOC_WORDS):
+        return "progress"
+    if any(x in q for x in _SUBMIT_WORDS):
+        return "submit"
+    return "field"
+
+
+def compose(question: str, ctx: dict) -> dict:
+    """양식 정보만으로 답한다 (AI 없이)"""
+    k = kind(question)
+    p = ctx["progress"]
+    if k == "progress":
+        lines = [f"필수 칸 {p['required_total']}개 중 {p['required_done']}개를 적었어요."]
+        if p["required_left"]:
+            lines.append("남은 필수 칸은 " + ", ".join(f"'{x}'" for x in p["required_left"]) + "예요.")
+        lines.append("필수가 아닌 칸은 해당 없으면 '해당 없음'이라고 해서 비워 둬도 돼요.")
+        if ctx["handwrite"]:
+            lines.append("주민등록번호 · 서명 칸은 출력한 뒤 직접 써요." if len(ctx["handwrite"]) > 3
+                         else ", ".join(ctx["handwrite"]) + " 칸은 출력한 뒤 직접 써요.")
+        return {"answer": " ".join(lines), "value": None}
+    if k == "submit":
+        if ctx["notes"]:
+            return {"answer": "이 양식에 적힌 안내예요. " + " ".join(ctx["notes"][:4]), "value": None}
+        return {"answer": "제출처나 주의사항은 이 양식에 적혀 있지 않아요. 체크리스트의 신청 방법을 확인해 주세요.",
+                "value": None}
+    t = ctx["target"]
+    if ctx.get("group"):
+        g = ctx["group"]
+        from app.services.interview import _josa
+
+        last = g["fields"][-1].replace("(출력 후 직접)", "")
+        lines = [f"'{g['name']}'{_josa(g['name'], '은', '는')} 한 줄에 {', '.join(g['fields'])}{_josa(last, '을', '를')} 적는 묶음이에요.",
+                 f"이 서류에는 {g['max']}줄까지 있어요. 몇 줄을 쓸지는 칸별로 보기에서 바꿀 수 있어요."]
+        if not g["required"]:
+            lines.append("필수가 아니라서 해당 없으면 '없어요'라고 하면 비워 둬요.")
+        return {"answer": " ".join(lines), "value": None}
+    where = f"'{t['section']}'의 " if t.get("section") and t["section"] != t["name"] else ""
+    lines = [f"{where}'{t['name']}' 칸이에요."]
+    if t["guide"]:
+        lines.append(t["guide"] if t["guide"].endswith((".", "요")) else t["guide"] + ".")
+    if t["handwrite"]:
+        lines.append("이 칸은 앱에 적지 않고 출력한 뒤 직접 써요.")
+    if t.get("options"):
+        lines.append("고를 수 있는 것: " + ", ".join(t["options"][:8]) + ".")
+    if t.get("example") and "(예" not in (t["guide"] or ""):
+        lines.append(f"예: {t['example']}.")
+    if t.get("outline") and t.get("essay"):
+        lines.append("순서: " + " → ".join(t["outline"]))
+    group = next((g for g in ctx["groups"] if g["name"] == t.get("section")), None)
+    if group:
+        lines.append(f"이 서류에는 {group['max']}줄까지 있고, 지금 {group['count']}줄을 써요.")
+    if not t["handwrite"]:
+        lines.append("필수 칸이에요." if t["required"]
+                     else "필수 칸이 아니라서 해당 없으면 '해당 없음'이라고 하면 비워 둬요.")
+    return {"answer": " ".join(lines), "value": None}
+
+
+def grounded(answer: str, ctx: dict, question: str) -> bool:
+    """답 속 '따옴표 말'이 모두 양식 정보 · 질문 · 정해진 말 안에 있는지"""
+    blob = flat(" ".join([
+        ctx["title"], question, " ".join(ctx["notes"]),
+        " ".join(f"{f['name']} {f.get('section') or ''} {' '.join(f.get('options') or [])} {f.get('value') or ''}"
+                 for f in ctx["fields"]),
+        " ".join(g["name"] for g in ctx["groups"]),
+        " ".join(str(v) for v in ctx["target"].values() if isinstance(v, str)),
+        " ".join(ctx["target"].get("options") or []), " ".join(ctx["target"].get("outline") or []),
+        " ".join(ctx["progress"]["required_left"]), " ".join(ctx["handwrite"]),
+    ]))
+    for q in re.findall(r"'([^'\n]{1,40})'", answer or ""):
+        if q in ALWAYS_OK or flat(q) in {flat(x) for x in ALWAYS_OK}:
+            continue
+        if flat(q) and flat(q) not in blob:
+            return False
+    return True
+
+
+# ---------------- 다른 칸에 바로 적기: "주소는 서울시 … 로 적어 줘"
+
+_TAIL = re.compile(r"\s*(?:(?:으로|로|이라고|라고)\s*)?(?:적어|써|넣어|채워|입력해|해)\s*(?:줘|주세요|줄래|주라|요)?\s*[.!~]*$")
+
+
+def directed(message: str, specs: dict, rows: list, current: str | None, hidden: set[str]) -> tuple[str, str] | None:
+    """말이 '칸 이름 + 은/는/에 + 값' 꼴이면 (칸 아이디, 값). 지금 칸 · 긴 글 · 직접 쓰는 칸 · 안 쓰는 줄은 빼고"""
+    text = message.strip()
+    if "?" in text or len(text) > 120:
+        return None
+    gs = doc_groups.groups(specs)
+    best = None
+    for r in rows:
+        spec = specs.get(r.field_id)
+        if spec is None or r.field_id == current or r.field_id in hidden or not w._writable(spec) or spec.get("essay"):
+            continue
+        where = doc_groups.row_number(spec, gs)
+        names = _names(spec)
+        if where:  # 묶음 칸은 "가족사항 2 성명" · "부양의무자 성명"(첫 줄)처럼 묶음 이름과 함께만
+            base = re.sub(r"\(.*?\)", "", where[0]).strip()
+            names = [f"{base} {where[1]} {_name(spec)}", f"{base}{where[1]} {_name(spec)}"]
+            if where[1] == 1:
+                names.append(f"{base} {_name(spec)}")
+        elif _name(spec).replace(" ", "") in _GENERIC and sum(
+                1 for s in specs.values() if _name(s).replace(" ", "") == _name(spec).replace(" ", "")) > 1:
+            continue  # 흔한 이름이 여러 칸에 있으면 어느 칸인지 모른다
+        for nm in names:
+            m = re.match(rf"^\s*{re.escape(nm)}\s*(?:칸)?\s*(?:은|는|에는|에|이|가|:)\s+(.+)$", text)
+            if m and (best is None or len(nm) > best[2]):
+                best = (r.field_id, m.group(1), len(nm))
+    if best is None:
+        return None
+    value = _TAIL.sub("", best[1]).strip().strip("'\"")
+    return (best[0], value) if value else None

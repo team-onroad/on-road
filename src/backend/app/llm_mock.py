@@ -132,6 +132,10 @@ def extract_answer(message: str, field: dict) -> dict:
 
 def answer_field(question: str, field: dict) -> dict:
     """규칙 기반: 양식 안내와 예시로 답한다 (값은 고르지 않는다)"""
+    if field.get("document"):  # 서류 전체 정보가 있으면 그것으로 (다른 칸 · 필수 칸 · 제출 질문)
+        from app.services import doc_qa
+
+        return doc_qa.compose(question, field["document"])
     guide = (field.get("guide") or "").strip() or "이 칸에 들어갈 내용을 적어요."
     example = field.get("example")
     return {"answer": f"{guide} (예: {example})" if example and "(예" not in guide else guide, "value": None}

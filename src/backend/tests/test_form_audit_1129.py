@@ -226,10 +226,12 @@ def test_address_reused_in_other_form(api, db_session, doc_llm):
 @pytest.mark.parametrize("form_id", _form_ids())
 def test_every_form_reopen_keeps_values_and_layout(api, db_session, doc_llm, form_id):
     user = make_user(db_session, name="김민지", phone="01012345678")
-    data = _open(api, db_session, user, form_id).json()
+    from tests.test_form_audit import all_rows
+
+    data = all_rows(api, user, _open(api, db_session, user, form_id).json())
     doc_id = data["document_id"]
     for f in data["fields"]:
-        if not f["writable"]:
+        if not f["writable"] or f["is_completed"]:
             continue
         body = {"is_completed": True}
         if not f["value"]:

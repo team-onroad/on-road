@@ -73,7 +73,7 @@ def test_photo_form_becomes_document(api, db_session, doc_llm):
 
     # 대화로 채우기도 그대로 된다
     q = api.post(f"/api/documents/{d['document_id']}/interview", json={"user_id": str(user.id)}).json()["question"]
-    assert q["field_id"] == "f1"
+    assert q["field_id"] == "f3"  # 성명 · 연락처는 내 정보로 채워 완료 → 주소부터
 
 
 def test_text_pdf_sends_only_text(api, db_session, doc_llm):
@@ -250,13 +250,12 @@ def test_sectioned_form_interview_flow(api, db_session, doc_llm):
 
     url = f"/api/documents/{d['document_id']}/interview"
     say = lambda m: api.post(url, json={"user_id": str(user.id), "message": m}).json()  # noqa: E731
-    say("네")
-    say("네")  # 신청인 칸 확인
-    r = say("아니요 제가 직접 해요")  # 대리 신청 여부
+    r = say("아니요 제가 직접 해요")  # 신청인 칸은 내 정보로 완료 → 대리 신청 여부부터
     assert r["message"] == "대리인 칸은 비워 둘게요."
-    assert r["question"]["field_id"] == "f5"
+    assert r["question"]["field_id"] == "f5" and r["question"]["label"] == "가족"  # 가족 몇 명인지 먼저
+    assert "몇 명" in r["question"]["text"]
     r = say("없어요")
-    assert r["message"] == "가족 칸은 더 비워 둘게요."
+    assert r["message"] == "'가족' 칸은 비워 둘게요."
     assert r["question"]["field_id"] == "f9"
 
     # 신청 사유 → 초안 확인 → 내보내기: 묶음 머리글과 같은 이름 칸이 PDF · Word 로 나간다
