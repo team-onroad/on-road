@@ -142,7 +142,11 @@ def test_question_goes_to_router(api, db_session, doc_llm, rag):
     doc_id = _start(api, user)
     before = _say(api, user, doc_id)["question"]
 
+    # 서류를 쓰다 물은 말은 정책 검색 · 상담으로 보내지 않고 이 서류 기준으로 답한다 (11/29)
     r = _say(api, user, doc_id, "소득 기준이 뭐야?")
+    assert r["route"] == "field" and r["message"] and r["question"] == before
+    # 다른 정책을 찾는 말만 정책 검색으로
+    r = _say(api, user, doc_id, "다른 정책 추천해줘")
     assert r["route"] == "policy" and r["search"]["results"][0]["name"] == "자립수당"
     assert r["question"] == before  # 칸은 그대로, 같은 질문 다시
 
@@ -225,9 +229,9 @@ def test_small_talk_is_not_written(api, db_session, doc_llm):
     for _ in range(3):
         _say(api, user, doc_id, "네")
 
-    # 질문 표현 → 라우터 (서류와 관계없는 이야기는 안내만), 칸은 그대로
+    # 질문은 상담으로 돌려보내지 않고 서류 화면에서 답한다 (적지 않고 칸은 그대로)
     talk = _say(api, user, doc_id, "오늘 날씨 어때")
-    assert talk["route"] == "counsel" and talk["field"] is None and talk["question"]["field_id"] == "address"
+    assert talk["route"] == "field" and talk["field"] is None and talk["question"]["field_id"] == "address"
 
     # 주소 칸: 주소가 없는 말은 적지 않고 다시 묻는다, 주소가 있으면 주소만 뽑는다
     nope = _say(api, user, doc_id, "선생님한테 물어봐야 할 것 같아요")

@@ -30,7 +30,7 @@ _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _DIGITS_RE = re.compile(r"\d+")
 # 주소에 들어가는 말: 시·도·구·군·읍·면·동·리·로·길·번지·호 또는 숫자
 _ADDRESS_TOKEN_RE = re.compile(r"[가-힣0-9]+(?:특별시|광역시|특별자치시|특별자치도|시|도|구|군|읍|면|동|리|로|길|번길|번지|호)(?=\s|$|,|\d)")
-_ADDRESS_TAIL_RE = re.compile(r"\s*(?:에서?\s*)?(살아요|살아|살고\s*있어요|살고\s*있어|삽니다|이에요|예요|입니다|이요|요)[.!~]*$")
+_ADDRESS_TAIL_RE = re.compile(r"\s*(?:에서?\s*)?(살아요|살아|살고\s*있어요|살고\s*있어|삽니다|이에요|예요|입니다|이요|이야|야|요)[.!~]*$")
 
 
 def kind_of(spec: dict) -> str:
@@ -287,13 +287,16 @@ SELF_REFS = (
     ("name", re.compile(_SELF + r"(?:이름|성함|성명|실명)")),
     ("birth_date", re.compile(_SELF + r"(?:생년월일|생일|태어난\s*날(?:짜)?)")),
     ("phone", re.compile(_SELF + r"(?:휴대\s*폰\s*번호|핸드폰\s*번호|전화\s*번호|폰\s*번호|휴대폰|핸드폰|연락처|번호)")),
+    ("address", re.compile(r"(?:(?:내|제|나의|저의|본인|우리)\s*(?:집\s*)?주소|사는\s*곳\s*주소|우리\s*집)")),
 )
 # 부탁 말 ("으로 적어 줘", "그대로 넣어 주세요", "이 칸에 써") 을 다 떼고 남는 게 없어야 내 정보 부탁이다
 _SELF_LEFT_RE = re.compile(
     r"(?:해|써|적어|넣어|채워|입력해|기입해|바꿔|고쳐|해야|하면|할게|할께)\s*(?:줘|주세요|줄래|주라|줘요|봐|돼|될까|요)?"
-    r"|그대로|대로|그걸로|이걸로|여기에?|이\s*칸에?|칸에|으로|로|을|를|은|는|이|가|에|좀|요|[\s.,!~?]"
+    r"|그대로|대로|그걸로|이걸로|똑같이|같이|같게|같은걸로|이랑|랑|하고|과|와|그냥|여기에?|이\s*칸에?|칸에|으로|로|을|를|은|는|이|가|에|좀|요|[\s.,!~?]"
 )
-SELF_KINDS = {"name": ("name", "text"), "birth_date": ("date", "text"), "phone": ("phone", "text")}
+SELF_KINDS = {"name": ("name", "text"), "birth_date": ("date", "text"), "phone": ("phone", "text"), "address": ("address",)}
+# 앱에는 사는 지역(시·도)만 있고 상세 주소는 없다
+ADDRESS_ASK = "앱에는 상세 주소가 없어요. 사는 곳 주소를 직접 알려 주세요. (예: 서울시 OO구 OO로 12)"
 
 
 def self_reference(message: str) -> str | None:
@@ -311,9 +314,12 @@ def self_reference(message: str) -> str | None:
 
 def self_value(key: str, spec: dict, name: str, birth_date, phone: str | None) -> tuple[str | None, str | None]:
     """(칸에 넣을 값, 못 넣을 때 안내). 칸 종류가 맞지 않으면 둘 다 None (다른 방법으로 처리)"""
-    kind = "name" if kind_of(spec) == "name" else spec.get("input_type") or "text"
+    k = kind_of(spec)
+    kind = k if k in ("name", "address") else spec.get("input_type") or "text"
     if kind not in SELF_KINDS[key]:
         return None, None
+    if key == "address":
+        return None, ADDRESS_ASK
     if key == "name":
         return name, None
     if key == "birth_date":

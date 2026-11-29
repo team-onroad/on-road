@@ -320,12 +320,14 @@ def test_policy_question_goes_to_consult_ai(api, db_session, doc_llm, rag):
     rag.answer_with(("P001", "소득 기준 근거"))
     doc_id = _create(api, user).json()["document_id"]
 
+    # 칸에서 물은 질문은 이 칸 기준으로 답한다 (정책 검색 · 상담으로 보내지 않는다, 11/29)
     data = _assist(api, user, doc_id, "reason", "소득 기준이 뭐야?").json()
-
+    assert data["route"] == "field"
+    assert "route_message" not in [n for n, _ in doc_llm.calls]
+    # 다른 정책을 찾는 말만 정책 검색으로
+    data = _assist(api, user, doc_id, "reason", "다른 정책 추천해줘").json()
     assert (data["route"], data["action"], data["field"]) == ("policy", None, None)
     assert data["search"]["results"][0]["name"] == "자립수당"
-    assert [n for n, _ in doc_llm.calls] == ["route_message"]
-    assert doc_llm.calls[0][1][2] == {"screen": "document", "document_title": "장학금 신청서", "field_label": "신청 사유"}
 
 
 def test_field_request_with_policy_word_stays_field(api, db_session, doc_llm):

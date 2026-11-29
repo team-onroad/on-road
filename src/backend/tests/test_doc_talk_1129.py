@@ -299,3 +299,98 @@ def test_other_policy_request_goes_to_search(api, db_session, doc_llm):
     got = api.get(f"/api/documents/{doc_id}?user_id={user.id}").json()
     cur = next(f for f in got["fields"] if f["field_id"] == first["question"]["field_id"])
     assert not cur["value"]  # 칸에 적지 않는다
+
+
+@pytest.mark.parametrize("text", ["내 이름으로 적어줘", "내이름으로 적어줘", "제 이름으로 써주세요", "그냥 내 이름 적어",
+                                  "내 이름이랑 똑같이 적어줘", "본인 이름으로"])
+def test_my_name_request_is_not_a_new_name(text):
+    """"내 이름으로 적어 줘"는 내 정보로 채워 달라는 말: '으로' · '적어'를 새 이름으로 보고 내 정보 변경을 묻지 않는다"""
+    from app import answer_extract, profile_signal
+
+    assert answer_extract.self_reference(text) == "name"
+    assert profile_signal.said_name(text) is None and profile_signal.name_in(text) is None
+
+
+def test_said_name_still_works():
+    from app import profile_signal
+
+    assert profile_signal.said_name("제 이름은 정서현이에요") == "정서현"
+    assert profile_signal.said_name("내 이름 김하늘로 바꿔줘") == "김하늘"
+
+
+def test_my_name_in_talk_has_no_profile_change(api, db_session, doc_llm):
+    user = _user(db_session)
+    data = _open(api, db_session, user, "child-foster-apply").json()
+    doc_id = data["document_id"]
+    r = _say(api, user, doc_id)
+    for _ in range(40):
+        f = next((x for x in data["fields"] if x["field_id"] == r["question"]["field_id"]), None)
+        if "성명" in r["question"]["label"] and not (f or {}).get("options"):
+            break
+        r = _say(api, user, doc_id, _answer(r["question"], f) if f else "아니요")
+    q = r["question"]
+    r = _say(api, user, doc_id, "내 이름으로 적어줘")
+    assert r["message"].startswith("'정다온'") and not r["profile_changes"], (q, r["message"])
+
+
+def test_my_address_request_explains(api, db_session, doc_llm):
+    from app import answer_extract
+
+    assert answer_extract.self_reference("우리집 주소로 해줘") == "address"
+    assert answer_extract.self_value("address", {"label": "주소"}, "정다온", None, None) == (None, answer_extract.ADDRESS_ASK)
+
+
+def _walk_to(api, db_session, form, label):
+    user = _user(db_session)
+    data = _open(api, db_session, user, form).json()
+    doc_id = data["document_id"]
+    r = _say(api, user, doc_id)
+    for _ in range(60):
+        q = r["question"]
+        if q["label"] == label:
+            return user, doc_id, r
+        f = next((x for x in data["fields"] if x["field_id"] == q["field_id"]), None)
+        r = _say(api, user, doc_id, _answer(q, f) if f else "아니요")
+    raise AssertionError(label)
+
+
+@pytest.mark.parametrize("text", ["이전 칸 다시 고칠래", "아 잠깐 방금 거 틀렸어", "앞에 거 잘못 적었어"])
+def test_go_back_to_last_field(api, db_session, doc_llm, text):
+    """"이전 칸 다시 고칠래" · "방금 거 틀렸어": 마지막으로 적은 칸을 다시 열고 지금 값을 알려 준다"""
+    user, doc_id, r = _walk_to(api, db_session, "lease-leaver-apply", "명칭")
+    r = _say(api, user, doc_id, text)
+    assert r["question"]["label"] == "집 전화" and r["message"].startswith("'집 전화' 칸을 다시 적을게요.")
+    r = _say(api, user, doc_id, "02 765 4321")
+    got = api.get(f"/api/documents/{doc_id}?user_id={user.id}").json()
+    assert next(f for f in got["fields"] if f["label"] == "집 전화")["value"] == "02-765-4321"
+
+
+def test_fix_named_field(api, db_session, doc_llm):
+    user, doc_id, r = _walk_to(api, db_session, "child-foster-apply", "직업")
+    r = _say(api, user, doc_id, "전화번호 다시 고칠래")
+    assert r["question"]["label"] == "전화번호(휴대전화번호)" and "다시 적을게요" in r["message"]
+
+
+def test_natural_answers(api, db_session, doc_llm):
+    user, doc_id, r = _walk_to(api, db_session, "lease-leaver-apply", "명칭")
+    r = _say(api, user, doc_id, "해당 없어요")
+    assert r["question"]["label"] != "명칭"  # 같은 칸을 다시 묻지 않는다
+    from app import answer_extract
+
+    assert answer_extract.extract({"label": "주소"}, "주소는 서울시 강남구 테헤란로 1이야")[0] == "서울시 강남구 테헤란로 1"
+    from app.services.interview import _normalize
+
+    assert _normalize({"label": "입주희망일", "input_type": "date"}, "어제", date(2026, 11, 29))[0] == "2026.11.28"
+
+
+def test_doc_questions_never_sent_to_counsel(api, db_session, doc_llm):
+    """열어 둔 서류를 쓰다 물은 말은 라우터가 상담이라 해도 '상담에서 해 주세요'로 돌려보내지 않는다"""
+    from app.services.writer import COUNSEL_MESSAGE
+
+    user = _user(db_session)
+    doc_id = _open(api, db_session, user, "welfare-apply").json()["document_id"]
+    _say(api, user, doc_id)
+    doc_llm.route = {"route": "counsel", "doc_hint": None}
+    for text in ("이거 엄마 이름 써도 돼?", "나 시설에서 나왔는데 뭘 적어야 해?", "이건 왜 적는 거야?", "돈은 언제 들어와?"):
+        r = _say(api, user, doc_id, text)
+        assert r["route"] == "field" and r["message"] != COUNSEL_MESSAGE, (text, r)

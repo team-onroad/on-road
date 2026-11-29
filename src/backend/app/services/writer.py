@@ -1070,17 +1070,24 @@ def _assist(
                 message=None, search=None, contacts=[],
             )
 
-    context = {"screen": "document", "document_title": doc.title, "field_label": spec["label"]}
-    routed = call_llm("route_message", doc_llm.route_message, _check_route, body.prompt, [], context)
-    if routed["route"] == "policy":
+    # 열어 둔 서류 칸에서 물은 말은 상담으로 돌려보내지 않고 이 칸 기준으로 답한다. 다른 정책을 찾는 말만 정책 검색으로.
+    # 상담으로 보내는 건 질문도 아니고 서류 이야기도 아닌 말 ("요즘 좀 우울해")뿐
+    from app.services import doc_groups, doc_qa
+    from app.services.interview import OTHER_POLICY_WORDS, _is_question
+
+    if any(x in "".join(body.prompt.split()) for x in OTHER_POLICY_WORDS):
         return AssistResponse(
             route="policy", action=None, field=None, progress=None, message=None,
             search=search(db, user, body.prompt, today, rag), contacts=[],
         )
-    if routed["route"] == "counsel":
-        return AssistResponse(
-            route="counsel", action=None, field=None, progress=None, message=COUNSEL_MESSAGE, search=None, contacts=[],
-        )
+    if not _is_question(body.prompt) and not doc_qa.related(body.prompt, doc, _specs(doc), _rows(db, doc), body.field_id,
+                                                           doc_groups.hidden(doc)):
+        context = {"screen": "document", "document_title": doc.title, "field_label": spec["label"]}
+        routed = call_llm("route_message", doc_llm.route_message, _check_route, body.prompt, [], context)
+        if routed["route"] == "counsel":
+            return AssistResponse(
+                route="counsel", action=None, field=None, progress=None, message=COUNSEL_MESSAGE, search=None, contacts=[],
+            )
 
     stage, status = _ctx(user, today)
     current = _value(row.segments)

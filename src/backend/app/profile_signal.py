@@ -50,7 +50,9 @@ _NAME_RE = re.compile(
     r"(?<![가-힣])([가-힣]{2,4}?)(?:으로|로|이라고|라고|이에요|예요|이야|야|입니다|이요|요)?(?=$|[\s.,!?~])"
 )
 _NOT_NAMES = {"이름", "개명", "새이름", "제이름", "내이름", "저는", "나는", "이번에", "최근에", "법원", "그래서",
-              "비밀", "몰라", "모름", "없어", "없음", "그냥", "아직", "뭐야", "뭐지", "그거"}
+              "비밀", "몰라", "모름", "없어", "없음", "그냥", "아직", "뭐야", "뭐지", "그거",
+              # "내 이름으로 적어 줘" · "제 이름 그대로 넣어" 의 조사 · 부탁 말 (이름이 아니다)
+              "으로", "그대로", "대로", "이랑", "말고", "적어", "넣어", "써줘", "써요", "채워", "입력", "똑같이", "같이", "맞아"}
 _VERB_PARTS = ("했", "었", "았", "바꿨", "바뀌", "는데", "해서", "하고", "주세", "해줘", "줘", "할게", "됐", "개명", "이름")
 
 
@@ -154,11 +156,15 @@ def said_name(message: str) -> str | None:
     """"제 이름은 정서현이에요" 처럼 이름을 말한 경우 (묻는 말은 빼고)"""
     if any(w in message for w in _ASK_WORDS):
         return None
+    from app import answer_extract
+
+    if answer_extract.self_reference(message) is not None:  # "내 이름으로 적어 줘": 이름을 말한 게 아니라 내 정보로 채워 달라는 말
+        return None
     m = _SAY_NAME_RE.search(message)
     if not m:
         return None
     name = m.group(1)
-    if name in _NOT_NAMES or any(v in name for v in _VERB_PARTS) or name.endswith(("다", "요", "함")):
+    if name in _NOT_NAMES or any(v in name for v in _VERB_PARTS) or name.endswith(("다", "요", "함", "어", "로")):
         return None
     return name
 

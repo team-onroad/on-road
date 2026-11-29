@@ -29,7 +29,14 @@ from app.services.policies import search
 from db.models import Document, DocumentField, User
 
 CONFIRM_WORDS = ("네", "예", "응", "ㅇㅇ", "맞아", "맞아요", "맞습니다", "좋아", "좋아요", "그대로", "확인", "오케이", "ok", "괜찮아")
-NOT_APPLICABLE_WORDS = ("해당없음", "해당없어", "없음", "없어", "없어요", "안씀", "안써", "비워", "빈칸")
+NOT_APPLICABLE_WORDS = ("해당없음", "해당없어", "해당없어요", "해당없습니다", "해당사항없음", "해당사항없어요", "해당안됨", "해당안돼요",
+                        "없음", "없어", "없어요", "없습니다", "없는데", "없어용", "안씀", "안써", "비워", "빈칸")
+# 이 서류가 아닌 다른 정책을 찾는 말 (이때만 정책 검색으로 보낸다)
+OTHER_POLICY_WORDS = ("다른정책", "다른지원", "정책추천", "지원추천", "비슷한정책", "비슷한지원", "다른거찾", "다른혜택")
+# 앞에서 적은 칸을 고치고 싶다는 말 ("이전 칸 다시 고칠래", "방금 거 틀렸어", "전화번호 다시 적을래")
+FIX_WORDS = ("고칠래", "고칠게", "고치고싶", "고쳐야", "수정할", "수정하고", "수정해야", "틀렸", "잘못적", "잘못썼", "잘못넣",
+             "다시적", "다시쓸", "다시쓰고", "다시입력", "바꿀래", "바꿀게", "바꾸고싶")
+BACK_WORDS = ("이전칸", "이전거", "이전항목", "앞칸", "앞에거", "앞에꺼", "앞에칸", "방금", "아까", "전칸", "지난칸", "바로전", "직전")
 LATER_WORDS = ("건너뛰", "넘어가", "나중에", "패스", "몰라", "모르겠")
 QUESTION_WORDS = (
     "뭐야", "뭐예요", "뭔가요", "뭔데", "뭐지", "어떻게", "어떡", "어때", "언제까지", "무슨", "왜", "되나요", "돼?",
@@ -213,6 +220,25 @@ def _proxy_answer(message: str) -> bool | None:
         return False
     if flat in CONFIRM_WORDS or any(w in flat for w in _PROXY_YES):
         return True
+    return None
+
+
+def _fix_target(msg: str, rows: list[DocumentField], specs: dict, current: str, doc: Document) -> str | None:
+    """고치려는 칸: 칸 이름을 말했으면 그 칸, '이전 칸 · 방금 거'면 마지막으로 적은 칸. 고치자는 말이 아니면 None.
+    새 값을 같이 말한 경우("전화번호 010-… 로 고쳐 줘")는 바로 적기(directed)가 맡는다"""
+    flat = _flat(msg)
+    if not any(x in flat for x in FIX_WORDS) or re.search(r"\d", msg) or len(flat) > 30:
+        return None
+    target, _group = doc_qa.mentioned(msg, specs, rows, current, doc_groups.hidden(doc))
+    if target is not None and target != current and w._writable(specs[target]):
+        return target
+    if any(x in flat for x in BACK_WORDS):
+        done = [r for r in rows if r.is_completed and r.field_id != current and r.completed_at is not None
+                and w._writable(specs[r.field_id]) and w._value(r.segments).strip()]
+        # 내가 말해서 적은 칸 먼저 (내 정보 · 다른 서류에서 자동으로 채운 칸보다)
+        mine = [r for r in done if any(seg.get("source") == "user" for seg in r.segments)]
+        if mine or done:
+            return max(mine or done, key=lambda r: (r.completed_at, r.sort_order)).field_id
     return None
 
 
@@ -580,6 +606,11 @@ def _normalize_raw(spec: dict, answer: str, today: date, current: str | None = N
     if kind == "date":
         if "오늘" in flat:
             return today.strftime("%Y.%m.%d"), None
+        for word, days in (("그저께", -2), ("그제", -2), ("어제", -1), ("내일", 1), ("모레", 2)):
+            if word in flat and not _DIGITS_RE.search(answer):
+                from datetime import timedelta
+
+                return (today + timedelta(days=days)).strftime("%Y.%m.%d"), None
         spoken = _spoken_date(answer, today)
         if spoken:
             return spoken, None
@@ -931,7 +962,7 @@ def _interview(
 
     # 반복 묶음 인원 질문에 대한 답 ("두 명", "엄마랑 동생", "없어요")
     asking = _group_to_ask(doc, specs, current)
-    if asking is not None and state.get("group_ask") == asking and not _is_question(msg):
+    if asking is not None and state.get("group_ask") == asking and not _is_question(msg) and _fix_target(msg, rows, specs, current, doc) is None:
         n = _count_answer(msg)
         if n is None:
             return _response(db, user, doc, state, message=f"몇 {_unit(asking)}인지 숫자로 알려 주세요. 없으면 '없어요'라고 해 주세요.")
@@ -964,6 +995,21 @@ def _interview(
         return _response(db, user, doc, state, message=f"'{name}' 칸에 '{normalized}'{_ro(normalized)} 적었어요.",
                          field_row=trow)
 
+    # 앞에서 적은 칸 고치기: "이전 칸 다시 고칠래" · "방금 거 틀렸어" · "전화번호 다시 적을래"
+    fix = None if _is_question(msg) else _fix_target(msg, rows, specs, current, doc)
+    if fix is not None:
+        frow, fspec = next(r for r in rows if r.field_id == fix), specs[fix]
+        old = w._value(frow.segments).strip()
+        frow.is_completed = False
+        frow.updated_at = func.now()
+        if fix in state["skipped"]:
+            state["skipped"].remove(fix)
+        state["current"], state["pending"], state["confirm_text"] = fix, None, None
+        _save(db, doc, state)
+        name = display_name(fspec)
+        text = f"'{name}' 칸을 다시 적을게요." + (f" 지금은 '{old}'{_ro(old)} 적혀 있어요." if old else "")
+        return _response(db, user, doc, state, message=text)
+
     if _proxy_gate(state, current, spec):
         answer = None if _is_question(msg) else _proxy_answer(msg)
         if answer is None:
@@ -984,17 +1030,10 @@ def _interview(
 
     if _is_question(msg) and spec.get("input_type") != "account":  # 계좌번호 답은 LLM 에 보내지 않는다
         # 이 서류(또는 이 서류의 정책)에 관한 말이면 다른 곳으로 보내지 않고 여기서 답한다
-        hidden0 = doc_groups.hidden(doc)
         # 다른 정책을 찾는 말은 정책 검색으로
-        if any(x in _flat(msg) for x in ("다른정책", "다른지원", "정책추천", "지원추천", "비슷한정책", "비슷한지원")):
+        if any(x in _flat(msg) for x in OTHER_POLICY_WORDS):
             return _response(db, user, doc, state, route="policy", search_result=search(db, user, msg, today, rag))
-        if not doc_qa.related(msg, doc, specs, rows, current, hidden0):
-            context = {"screen": "document", "document_title": doc.title, "field_label": spec["label"]}
-            routed = call_llm("route_message", doc_llm.route_message, w._check_route, msg, [], context)
-            if routed["route"] == "policy" and doc_qa.policy_of(doc) is None:
-                return _response(db, user, doc, state, route="policy", search_result=search(db, user, msg, today, rag))
-            if routed["route"] == "counsel":
-                return _response(db, user, doc, state, route="counsel", message=w.COUNSEL_MESSAGE)
+        # 그 밖의 질문도 상담으로 돌려보내지 않는다: 열어 둔 서류 기준으로 답하고, 양식에 근거가 없으면 그렇다고 말한다
         # 서류에 대한 질문: 지금 칸 · 말에 나온 다른 칸 · 서류 전체 (필수 칸, 제출, 주의사항).
         # AI 에는 이 서류의 칸 목록 · 안내 · 예시 · 선택지 · 유의사항을 함께 넘기고, 양식에 없는 말을 지어내면 버린다.
         # 답이 될 값이 분명하면 "이렇게 적을까요?"로 확인 (바로 적지 않는다)
