@@ -30,12 +30,16 @@ _WORK = {"student": "학생", "working": "일하는 중", "job_seeking": "일자
 class AskContext:
     profile: str  # 사용자 정보 여러 줄
     policies: dict[str, str] = field(default_factory=dict)  # {policy_key: 앱 판정 한 줄}
+    # {policy_key: 정책 요약 (기관 · 대상 · 지원 내용 · 금액 · 기간 · 신청 방법 · 서류 · 문의)}.
+    # 검색 조각(청크)에는 정책의 일부만 들어 있어 답이 얕아지므로, 근거로 뽑힌 정책은 요약을 같이 준다
+    summaries: dict[str, str] = field(default_factory=dict)
 
     def for_rag(self) -> dict:
-        return {"title": TITLE, "profile": self.profile, "policies": dict(self.policies)}
+        return {"title": TITLE, "profile": self.profile, "policies": dict(self.policies),
+                "summaries": dict(self.summaries)}
 
     def digest(self) -> str:
-        """캐시 키용 (같은 질문이라도 조건이 다르면 다른 답)"""
+        """캐시 키용 (같은 질문이라도 조건이 다르면 다른 답). 정책 요약은 사용자와 상관없고 배포 때만 바뀐다"""
         body = self.profile + "\n" + "\n".join(f"{k}={v}" for k, v in sorted(self.policies.items()))
         return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
@@ -139,6 +143,36 @@ def policy_line(user: User, p: Policy, today: date, got: dict[int, date | None],
     return f"{name}: " + "; ".join(parts)
 
 
+SUMMARY_FIELD_MAX = 300  # 항목 하나 글자 수 상한 (답변 AI 입력이 너무 길어지지 않게)
+SUMMARY_DOCS_MAX = 8
+
+
+def _clip(text: str | None) -> str:
+    t = " ".join((text or "").split())
+    return t if len(t) <= SUMMARY_FIELD_MAX else t[: SUMMARY_FIELD_MAX - 1].rstrip() + "…"
+
+
+def policy_summary(p: Policy) -> str:
+    """정책 DB 항목으로 만든 요약 (공식 공고에서 옮긴 값. 비어 있는 항목은 뺀다)"""
+    docs = []
+    for d in (p.required_docs or [])[:SUMMARY_DOCS_MAX]:
+        name = (d.get("name") or "").strip() if isinstance(d, dict) else str(d).strip()
+        cond = (d.get("condition") or "").strip() if isinstance(d, dict) else ""
+        if name:
+            docs.append(f"{name}({cond})" if cond else name)
+    rows = [
+        ("담당 기관", p.agency + (f" (문의: {p.contact})" if p.contact else "")),
+        ("지역", p.region),
+        ("지원 대상", p.target_description),
+        ("지원 내용", p.support_content),
+        ("지원 금액", p.support_amount),
+        ("지원 기간", p.support_period),
+        ("신청 방법", p.apply_method),
+        ("필요 서류", ", ".join(docs)),
+    ]
+    return "\n".join(f"- {k}: {_clip(v)}" for k, v in rows if v and _clip(v))
+
+
 def build(db: Session, user: User, candidates: list[Policy], today: date, roadmap) -> AskContext:
     got = receiving(db, user)
     done = done_educations(db, user)
@@ -148,4 +182,5 @@ def build(db: Session, user: User, candidates: list[Policy], today: date, roadma
     return AskContext(
         profile=profile_text(db, user, today, got, by_id, done),
         policies={p.policy_key: policy_line(user, p, today, got, done, better, items) for p in candidates},
+        summaries={p.policy_key: policy_summary(p) for p in candidates},
     )

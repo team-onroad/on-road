@@ -259,6 +259,9 @@ def _call_rag(rag: SearchPolicies, question: str, keys: list[str], answer: bool 
     return output
 
 
+CHAT_TOP_K = 6
+
+
 def _takes_context(rag: SearchPolicies) -> bool:
     """context 를 받는 RAG 함수인지 (테스트에서 바꿔 끼운 예전 모양 함수는 질문 · 후보만 받는다)"""
     try:
@@ -275,7 +278,8 @@ def _call_rag_now(rag: SearchPolicies, question: str, keys: list[str], answer: b
         if not answer:
             raw = rag(question, keys, answer=False)
         elif context is not None and _takes_context(rag):
-            raw = rag(question, keys, context=context.for_rag())
+            # 상담은 근거 조각을 조금 더 많이 본다 (검색 화면은 5개 그대로)
+            raw = rag(question, keys, top_k=CHAT_TOP_K, context=context.for_rag())
         else:
             raw = rag(question, keys)
     except Exception as e:

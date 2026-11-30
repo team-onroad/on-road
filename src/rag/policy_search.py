@@ -17,7 +17,7 @@
 - 질문 임베딩은 서버 안에 기억해 둔다 (같은 질문은 OpenAI 를 다시 부르지 않음). prefetch 로 미리 만들어 둘 수 있다
   (상담 화면이 "정책 질문인지" AI 에게 묻는 동안 임베딩을 같이 만든다)
 - 정책별 신청 방법 청크는 한 번 읽으면 기억해 둔다 (인덱스는 배포 때만 바뀜)
-- 답변 LLM 이 늦거나(12초) 실패하면 503 대신 근거 정책 안내 문장으로 대신한다 ("fallback": True, 백엔드는 캐시하지 않음)
+- 답변 LLM 이 늦거나(15초) 실패하면 503 대신 근거 정책 안내 문장으로 대신한다 ("fallback": True, 백엔드는 캐시하지 않음)
 - warm_up 이 Chroma 인덱스를 메모리에 올리고 OpenAI 연결을 미리 연다 (서버가 깬 뒤 첫 검색이 느리지 않게)
 """
 
@@ -270,6 +270,7 @@ class PolicySearcher:
                                       question, candidate_policy_keys, hits)
         hits = self.add_apply_chunk(hits, top_k)
 
+        hits = hits + summary_hits(context, hits)
         mine = profile_hit(context, hits)
         given = hits + [mine] if mine else hits
         try:
@@ -304,7 +305,7 @@ class PolicySearcher:
         }, question, candidate_policy_keys, [hits[i] for i in used])
 
     def _keyword_only(self, question: str, candidate_policy_keys: list[str], top_k: int, answer: bool) -> dict:
-        """OpenAI 가 안 될 때의 결과. 답변 LLM 도 같은 OpenAI 라 부르지 않고(부르면 12초 기다린 뒤 실패)
+        """OpenAI 가 안 될 때의 결과. 답변 LLM 도 같은 OpenAI 라 부르지 않고(부르면 15초 기다린 뒤 실패)
         근거 정책 안내 문장으로 바로 답한다. "fallback": True → 백엔드는 캐시하지 않는다 (복구되면 제대로 답하게)"""
         hits = self.keyword_retrieve(question, candidate_policy_keys, top_k)
         if not hits:
@@ -335,6 +336,25 @@ def _matched_form(word: str, text: str) -> str | None:
     if len(word) > 2 and word[:-1] in text:
         return word[:-1]
     return None
+
+
+SUMMARY_POLICIES = 3  # 정책 요약을 붙이는 정책 수 (근거에 먼저 나온 순서)
+SUMMARY_SOURCE = "정책 요약"
+
+
+def summary_hits(context: dict | None, hits: list[dict]) -> list[dict]:
+    """근거로 뽑힌 정책의 정책 요약 (상담만). 조각만으로는 금액 · 기간 · 신청 방법이 빠지기 쉬워서 붙인다"""
+    summaries = (context or {}).get("summaries") or {}
+    out = []
+    for h in hits:
+        key = h.get("policy_key")
+        if len(out) >= SUMMARY_POLICIES or key not in summaries or any(o["policy_key"] == key for o in out):
+            continue
+        if not summaries[key]:
+            continue
+        out.append({"id": f"summary-{key}", "policy_key": key, "policy_name": h["policy_name"],
+                    "source": SUMMARY_SOURCE, "content": summaries[key], "distance": None, "kind": "summary"})
+    return out
 
 
 def profile_hit(context: dict | None, hits: list[dict]) -> dict | None:

@@ -494,9 +494,11 @@ class ContextRag:
 
     def __init__(self):
         self.contexts: list[object] = []
+        self.top_ks: list[int] = []
 
     def __call__(self, question, candidate_policy_keys, top_k=5, answer=True, context=None):
         self.contexts.append(context)
+        self.top_ks.append(top_k)
         return {"status": "answered", "answer": "근거 기반 답변",
                 "evidences": [{"policy_key": candidate_policy_keys[0], "content": "근거", "score": 0.9}]}
 
@@ -573,3 +575,20 @@ def test_context_digest_changes_with_conditions():
     assert a.digest() == AskContext(profile="- 나이: 만 21세", policies={"P001": "맞음"}).digest()
     assert a.digest() != AskContext(profile="- 나이: 만 22세", policies={"P001": "맞음"}).digest()
     assert a.digest() != AskContext(profile="- 나이: 만 21세", policies={"P001": "확인 필요"}).digest()
+
+
+def test_my_conditions_carry_policy_summary(api, db_session, llm, ctx_rag):
+    user = make_user(db_session)
+    make_policy(db_session, policy_key="P001", name="자립수당", agency="보건복지부", support_amount="월 50만 원",
+                apply_method="주소지 행정복지센터 방문 신청",
+                required_docs=[{"name": "신분증", "condition": None}, {"name": "위임장", "condition": "대리 신청 시"}])
+    llm.intent = "policy"
+
+    _chat(api, user.id, message="자립수당")
+
+    summary = ctx_rag.contexts[0]["summaries"]["P001"]
+    assert "- 담당 기관: 보건복지부" in summary
+    assert "- 지원 금액: 월 50만 원" in summary
+    assert "- 신청 방법: 주소지 행정복지센터 방문 신청" in summary
+    assert "- 필요 서류: 신분증, 위임장(대리 신청 시)" in summary
+    assert ctx_rag.top_ks == [6]  # 상담은 근거 조각을 조금 더 많이

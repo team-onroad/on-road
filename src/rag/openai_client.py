@@ -44,7 +44,7 @@ def stream_client() -> OpenAI:
 
 # 검색 답변 (정책 검색): 보통 3~5초. 이보다 오래 걸리면 다시 묻지 않고 끊는다.
 # 끊기면 policy_search 가 근거 정책 안내 문장으로 대신한다 (예전: 20초 + 다시 요청 = 최악 40초 넘게 기다림)
-ANSWER_TIMEOUT = 12.0
+ANSWER_TIMEOUT = 15.0
 
 
 def embed(texts: list[str]) -> list[list[float]]:
@@ -67,7 +67,7 @@ def generate_answer(question: str, hits: list[dict]) -> dict | None:
     resp = _client().with_options(timeout=ANSWER_TIMEOUT, max_retries=0).chat.completions.create(
         model=get_rag_settings().rag_chat_model,
         temperature=0,
-        max_tokens=800,  # 결론 · 비교 · 추가 질문까지 (최대 6문장)
+        max_tokens=1000,  # 결론 · 핵심 내용 · 내 상황 · 신청 · 다음 할 일 + 추가 질문 (최대 8문장)
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": ANSWER_SYSTEM},

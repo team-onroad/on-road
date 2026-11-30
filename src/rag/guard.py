@@ -40,8 +40,33 @@ def _numbers(text: str) -> set[str]:
     return {n.replace(",", "") for n in _NUMBER_RE.findall(text)}
 
 
+# 금액: "50만 원" · "500,000원" · "300천원" · "1.5억 원" 은 단위만 다르고 같은 돈이다.
+# AI 가 근거의 금액을 다른 단위로 옮겨 쓴 문장을 '근거에 없는 숫자'로 버리지 않게 원 단위로 맞춰 본다
+_AMOUNT_RE = re.compile(r"(\d+(?:,\d{3})*(?:\.\d+)?)\s*(억|천만|백만|만|천)?\s*원")
+_AMOUNT_UNIT = {None: 1, "천": 1_000, "만": 10_000, "백만": 1_000_000, "천만": 10_000_000, "억": 100_000_000}
+
+
+def _amounts(text: str) -> list[tuple[set[str], int]]:
+    """[(그 금액 표기에 들어 있는 숫자들, 원 단위 값)]"""
+    out = []
+    for m in _AMOUNT_RE.finditer(text):
+        try:
+            won = round(float(m.group(1).replace(",", "")) * _AMOUNT_UNIT[m.group(2)])
+        except ValueError:
+            continue
+        out.append((_numbers(m.group(1)), won))
+    return out
+
+
 def unsupported_numbers(answer: str, evidence_text: str) -> set[str]:
-    return _numbers(answer) - _numbers(evidence_text)
+    missing = _numbers(answer) - _numbers(evidence_text)
+    if not missing:
+        return missing
+    have = {won for _, won in _amounts(evidence_text)}
+    for nums, won in _amounts(answer):
+        if won in have:
+            missing -= nums
+    return missing
 
 
 def has_assertion(answer: str) -> bool:
@@ -53,6 +78,8 @@ def source_label(hit: dict) -> str:
     source = hit.get("source") or ""
     if not source:
         return hit["policy_name"]
+    if ":" not in source:  # "정책 요약"처럼 머리말 없는 출처는 그대로
+        return source.split("|")[0].strip() or hit["policy_name"]
     name = source.split(":", 1)[-1].split("|")[0].split(",")[0].strip()
     return name or hit["policy_name"]
 

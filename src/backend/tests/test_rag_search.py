@@ -767,3 +767,51 @@ def test_format_evidence_marks_my_info():
     ])
     assert "(1) 정책명: 자립수당" in text
     assert "(2) [내 조건] 내 등록 정보" in text and "만 21세" in text
+
+
+# --- 정책 요약 근거 · 금액 단위 ---
+
+CONTEXT_WITH_SUMMARY = {**CONTEXT, "summaries": {"P001": "- 지원 금액: 월 500,000원\n- 신청 방법: 행정복지센터 방문",
+                                                 "P999": "- 다른 정책 요약"}}
+
+
+def test_summary_is_added_for_cited_policies_only(collection):
+    answer = FakeAnswer()
+    make_searcher(collection, answer)("자립수당", ["P001"], top_k=3, context=CONTEXT_WITH_SUMMARY)
+    hits = answer.calls[0][1]
+    summaries = [h for h in hits if h.get("kind") == "summary"]
+    assert [h["policy_key"] for h in summaries] == ["P001"]
+    assert summaries[0]["source"] == "정책 요약" and "월 500,000원" in summaries[0]["content"]
+    assert hits[-1]["kind"] == "profile"  # [내 조건]은 여전히 맨 끝
+
+
+def test_summary_sentence_cites_summary_and_card_keeps_policy(collection):
+    answer = FakeAnswer()
+    searcher = make_searcher(collection, answer)
+    searcher("자립수당", ["P001"], top_k=3, context=CONTEXT_WITH_SUMMARY)
+    i = next(n for n, h in enumerate(answer.calls[0][1], 1) if h.get("kind") == "summary")
+    answer.reply = draft(("자립수당은 매월 50만 원을 받습니다.", [i]))
+    out = searcher("자립수당", ["P001"], top_k=3, context=CONTEXT_WITH_SUMMARY)
+    assert out["answer"].startswith("자립수당은 매월 50만 원을 받습니다. (출처: 정책 요약)")
+    assert [e["policy_key"] for e in out["evidences"]] == ["P001"]
+
+
+def test_no_summary_without_context(collection):
+    answer = FakeAnswer()
+    make_searcher(collection, answer)("자립수당", ["P001"], top_k=3)
+    assert all(h.get("kind") is None for h in answer.calls[0][1])
+
+
+@pytest.mark.parametrize(("sentence", "evidence"), [
+    ("매월 50만 원을 받습니다.", "월 500,000원 지급"),
+    ("30만 원을 지원합니다.", "300천원 지원"),
+    ("최대 1,000만 원입니다.", "10,000천원 이내"),
+])
+def test_same_amount_in_other_unit_is_kept(sentence, evidence):
+    hits = [{"policy_name": "정책", "policy_key": "P001", "source": "", "content": evidence}]
+    assert finalize(draft((sentence, [1])), hits).answer.startswith(sentence)
+
+
+def test_different_amount_is_still_dropped():
+    hits = [{"policy_name": "정책", "policy_key": "P001", "source": "", "content": "월 500,000원 지급"}]
+    assert finalize(draft(("매월 60만 원을 받습니다.", [1])), hits).fallback
