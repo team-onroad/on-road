@@ -39,22 +39,19 @@ def test_card_has_summary_conditions_verdict_and_evidence(api, db_session, polic
     assert card["evidence"] == [{"source": "복지로", "text": "T501 근거 원문"}]
 
 
-def test_next_steps_docs_checklist_contact_and_more(api, db_session, policy_llm, rag):
+def test_next_steps_are_three_short_rows(api, db_session, policy_llm, rag):
     user = make_user(db_session)
     p = make_policy(db_session, policy_key="T502", agency="서울시", contact="서울시 다산콜 02-120-1234",
                     required_docs=["신분증", doc("통장 사본"), doc("위임장", "대리 신청 시")])
 
     steps = _guide(api, user, rag, "T502")["next_steps"]
 
-    kinds = [s["kind"] for s in steps]
-    assert kinds[0] == "apply" and steps[0]["action"] == "policy" and steps[0]["policy_id"] == p.id
-    docs = next(s for s in steps if s["kind"] == "docs")
-    assert docs["title"] == "준비 서류 3가지 체크리스트로 챙기기"
-    assert docs["detail"] == "신분증, 통장 사본, 위임장" and docs["action"] == "checklist" and docs["policy_id"] == p.id
-    call = next(s for s in steps if s["kind"] == "contact")
-    assert call["action"] == "call" and call["phone"] == "02-120-1234"
-    assert steps[-1] == {"kind": "more", "title": "함께 받을 수 있는 다른 지원 보기", "detail": None,
-                         "action": "policies", "policy_id": None, "form_id": None, "phone": None}
+    assert len(steps) == 3
+    assert steps[0] == {"kind": "docs", "title": "준비 서류 3가지 챙기기", "detail": "체크리스트로 정리해요",
+                        "action": "checklist", "policy_id": p.id, "form_id": None, "phone": None}
+    assert steps[1]["kind"] == "apply" and steps[1]["action"] == "policy" and steps[1]["policy_id"] == p.id
+    assert steps[2] == {"kind": "contact", "title": "서울시에 묻기", "detail": "전화 02-120-1234",
+                        "action": "call", "policy_id": None, "form_id": None, "phone": "02-120-1234"}
 
 
 def test_education_first_when_not_done(api, db_session, policy_llm, rag):
@@ -64,7 +61,8 @@ def test_education_first_when_not_done(api, db_session, policy_llm, rag):
     guide = _guide(api, user, rag, "T503", message="정착금")
 
     assert guide["next_steps"][0]["kind"] == "education"
-    assert guide["next_steps"][0]["title"] == "자립정착금 의무교육 먼저 듣기"
+    assert guide["next_steps"][0]["title"] == "자립정착금 의무교육 듣기"
+    assert guide["next_steps"][0]["detail"] == "확인서를 내야 정착금이 나와요"
     assert guide["next_steps"][0]["action"] == "credentials"
     assert {"text": "자립정착금 의무교육 이수", "state": "check"} in guide["cards"][0]["conditions"]
     assert guide["cards"][0]["verdict_state"] == "check"
@@ -81,8 +79,7 @@ def test_same_kind_compare_points_to_better_policy(api, db_session, policy_llm, 
     assert compare["kind"] == "same_kind" and compare["title"].startswith("같은 종류 자립정착금 2개")
     assert compare["rows"][0]["policy_id"] == big.id and compare["rows"][0]["best"] is True
     assert compare["rows"][1]["policy_id"] == small.id
-    more = guide["next_steps"][-1]
-    assert more["kind"] == "more" and more["action"] == "policy" and more["policy_id"] == big.id
+    assert guide["compare"]["reason"]  # 고른 까닭 (앱은 큰 글씨 한 줄로)
 
 
 def test_similar_compare_between_answered_policies(api, db_session, policy_llm, rag):
@@ -107,7 +104,8 @@ def test_receiving_policy(api, db_session, policy_llm, rag):
     guide = _guide(api, user, rag, "T508")
 
     assert guide["cards"][0]["verdict_state"] == "receiving"
-    assert guide["next_steps"][0]["kind"] == "receiving" and guide["next_steps"][0]["action"] == "timeline"
+    assert guide["next_steps"][0] == {"kind": "receiving", "title": "지원이 끝나는 날 보기", "detail": "지금 받고 있는 지원이에요",
+                                      "action": "timeline", "policy_id": None, "form_id": None, "phone": None}
     assert all(s["kind"] not in ("docs", "apply") for s in guide["next_steps"])
 
 
@@ -117,8 +115,8 @@ def test_missing_leave_date_suggests_my_info(api, db_session, policy_llm, rag):
 
     steps = _guide(api, user, rag, "T509")["next_steps"]
 
-    assert any(s["kind"] == "my_info" and s["title"] == "퇴소 예정일 넣기" and s["action"] == "my_conditions"
-               for s in steps)
+    # 서류(1) · 신청 방법(2) 다음 세 번째
+    assert steps[2]["kind"] == "my_info" and steps[2]["title"] == "퇴소 예정일 넣기" and steps[2]["action"] == "my_conditions"
 
 
 def test_no_evidence_still_gives_next_steps(api, db_session, policy_llm, rag):
@@ -151,3 +149,18 @@ def test_guide_failure_keeps_answer(api, db_session, policy_llm, rag, monkeypatc
     data = _chat(api, user.id, message="자립수당").json()
 
     assert data["type"] == "policy" and data["search"]["answer"] and data["guide"] is None
+
+
+def test_guide_texts_have_no_middle_dot(api, db_session, policy_llm, rag):
+    """앱 카드에 그대로 보이는 글은 가운데 점(·) 없이"""
+    user = make_user(db_session, status="leaving_soon", d_date=None)
+    make_policy(db_session, policy_key="T512", name="가 자립정착금 지원", required_docs=["의무교육확인서"])
+    make_policy(db_session, policy_key="T513", name="나 자립정착금 지원", support_amount="1,500만 원")
+
+    guide = _guide(api, user, rag, "T512", message="정착금")
+
+    assert guide["compare"]["title"] == "같은 종류 자립정착금 2개"
+    texts = [guide["cards"][0]["verdict"], guide["compare"]["title"], guide["compare"]["reason"] or ""]
+    texts += [c["text"] for c in guide["cards"][0]["conditions"]]
+    texts += [s["title"] + (s["detail"] or "") for s in guide["next_steps"]]
+    assert all("·" not in t for t in texts), texts
