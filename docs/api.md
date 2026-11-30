@@ -1199,6 +1199,38 @@ data: {"stage": "search", "text": "관련 정책을 찾는 중"}
 - status 를 모르는 앱은 무시하면 된다 (delta · done · error 는 그대로)
 - 정책 낱말(지원 · 급여 · 정착금 · 등록금 · 서리풀 · 디딤씨앗 …)이 있으면 AI 분류 없이 바로 정책 검색 → 질문 칩은 모두 바로 검색 시작
 
+### 3.40 상담 정책 답변 아래 카드 · 비교 · 다음에 할 일 (`guide`, `POST /chat`, `/chat/stream`)
+
+`type: policy` 면 응답에 `guide` 가 붙는다 (규칙, AI 없음, `services/chat_guide.py`). 숫자는 모두 정책 DB · 로드맵 값이다. 만들기에 실패하면 `null` (답변은 그대로).
+
+```json
+"guide": {
+  "cards": [{
+    "policy_id": 1, "name": "자립준비청년 자립수당 지급", "agency": "보건복지부", "category": "living_cost",
+    "summary": "월 50만 원 지원", "amount_text": "월 50만 원", "period": "5년",
+    "verdict": "나이 · 지역은 맞아요. 1가지는 확인이 필요해요", "verdict_state": "check",
+    "conditions": [{"text": "나이 만 18~24세", "state": "ok"}, {"text": "자립수당 자립교육 이수", "state": "check"}],
+    "exceptions": ["타 법령 자립지원수당 등 지원받는 경우"],
+    "apply_note": "퇴소한 날부터 신청",
+    "evidence": [{"source": "복지로", "text": "근거 원문 발췌"}]
+  }],
+  "compare": {"kind": "same_kind", "title": "같은 종류 자립정착금 3개 (하나만 받아요)", "reason": "같은 종류 3개 중 받는 돈이 가장 커요",
+              "rows": [{"policy_id": 7, "name": "자립정착금", "region": "서울", "amount_text": "2,000만 원", "eligibility": "match", "best": true, "note": null}]},
+  "next_steps": [
+    {"kind": "education", "title": "자립수당 자립교육 먼저 듣기", "detail": "…", "action": "credentials", "policy_id": null, "form_id": null, "phone": null},
+    {"kind": "docs", "title": "준비 서류 4가지 체크리스트로 챙기기", "detail": "신청서, 신분증, …", "action": "checklist", "policy_id": 1}
+  ]
+}
+```
+
+- `cards`: 답변 근거 정책(`related` 제외) 앞 2개. `verdict_state`: match · check · receiving(받는 중) · family(가족 나이로 보는 정책). `conditions[].state`: ok · check · info. `exceptions` 는 공식 자료에 '받을 수 없는 경우'가 있을 때만
+- `compare`: 첫 카드 정책이 같은 종류(3.32)면 `same_kind`(로드맵이 고른 것이 `best`, 맨 앞), 아니면 답변의 다른 정책 · 비슷한 정책과 `similar`. 견줄 정책이 없으면 `null`
+- `next_steps` (항상 하나 이상, 최대 6개). `action` → 앱이 여는 곳: `checklist`(policy_id) · `form`(policy_id, form_id: 서류 작성) · `credentials`(교육과 자격증) · `timeline` · `my_conditions` · `policy`(정책 상세) · `policies`(정책 찾기) · `call`(phone) · `none`
+  - 순서: 받는 중 → 의무교육 → 신청 시기(시작일이 미래면 `schedule`, 아니면 `apply`) → 준비 서류(체크리스트) → 신청서 쓰기 → 등록 안 된 정보(시·군·구 · 퇴소 예정일) → 문의처 → 더 유리한 같은 종류 정책 또는 다른 지원 보기
+  - 근거 정책이 없으면(no_evidence) 정책 찾기 · 자립준비청년 상담센터(1855-2455) 두 개
+
+<br/>
+
 ## 4. 내부 연동 규약 (백엔드 ↔ AI 담당)
 
 `/search` API는 백엔드가 만들고, 그 안에서 AI 담당이 `src/rag/`에 만든 함수를 호출한다. AI 담당은 아래 형식으로 함수를 제공한다.

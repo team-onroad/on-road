@@ -21,7 +21,7 @@ from app.rag_client import SearchPolicies
 from app.rules import calc_age, calc_d_day, calc_stage
 from app.schemas.chat import ChatRequest, ChatResponse, Contact
 from app.money import normalize_amounts
-from app.services import my_check
+from app.services import chat_guide, my_check
 from app.services.policies import search
 from app.services.roadmap import build_roadmap, is_broad_question, personal_plan
 from app.services.writer import HANDOFF_MESSAGE, handoff_for
@@ -167,7 +167,13 @@ def _route(
             except Exception as e:  # noqa: BLE001
                 logger.error("내 조건 덧붙이기 실패: %s", type(e).__name__)
         plan = personal_plan(db, user, today, roadmap) if is_broad_question(body.message) else None
-        return ChatResponse(type="policy", message=None, search=found, contacts=[], plan=plan)
+        # 답변 아래 정책 카드 · 비슷한 정책 비교 · 다음에 할 일 (규칙). 실패해도 답변은 그대로 나간다
+        try:
+            guide = chat_guide.build(db, user, found, today, roadmap)
+        except Exception as e:  # noqa: BLE001
+            logger.error("정책 카드 만들기 실패: %s", type(e).__name__)
+            guide = None
+        return ChatResponse(type="policy", message=None, search=found, contacts=[], plan=plan, guide=guide)
     return None
 
 

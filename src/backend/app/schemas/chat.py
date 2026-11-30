@@ -105,6 +105,78 @@ class PersonalPlan(BaseModel):
     notice: str
 
 
+# ---------------- 정책 답변 아래 카드 · 비교 · 후속 안내 (규칙, AI 없음) ----------------
+
+
+class GuideCondition(BaseModel):
+    """적용 조건 한 줄과 내 판정. state: ok 맞음 · check 확인 필요 · info 참고"""
+
+    text: str
+    state: Literal["ok", "check", "info"]
+
+
+class GuideEvidence(BaseModel):
+    source: str  # "복지로" · "정책 요약"
+    text: str  # 근거 원문 짧은 발췌
+
+
+class PolicyCard(BaseModel):
+    """답변 근거 정책 카드: 정책명 · 주요 내용 · 적용 조건(내 판정) · 예외 · 근거"""
+
+    policy_id: int
+    name: str
+    agency: str
+    category: str
+    summary: str | None  # 주요 내용 한 줄 (받는 것)
+    amount_text: str | None  # "월 50만 원"
+    period: str | None  # 지원 기간
+    verdict: str  # 내 정보로 본 적용 결과 한 줄
+    verdict_state: Literal["match", "check", "receiving", "family"]
+    conditions: list[GuideCondition]
+    exceptions: list[str]  # 받을 수 없는 경우 (공식 자료에 있을 때만)
+    apply_note: str | None  # "퇴소 30일 전부터 미리 신청" · "지금 신청"
+    evidence: list[GuideEvidence]
+
+
+class CompareRow(BaseModel):
+    policy_id: int
+    name: str
+    region: str | None
+    amount_text: str | None
+    eligibility: Literal["match", "needs_check", "excluded"] | None  # 내 조건 판정 (모르면 null)
+    best: bool = False  # 내게 가장 유리한 것
+    note: str | None = None  # 차이 한 줄
+
+
+class PolicyCompare(BaseModel):
+    """비슷한 정책 비교: 같은 종류(하나만 받는 지원)면 same_kind, 아니면 similar"""
+
+    kind: Literal["same_kind", "similar"]
+    title: str
+    reason: str | None  # 같은 종류일 때 고른 까닭 ("같은 종류 3개 중 받는 돈이 가장 커요")
+    rows: list[CompareRow]
+
+
+class NextStep(BaseModel):
+    """다음에 할 일. action 은 앱이 여는 곳:
+    checklist(policy_id) · form(policy_id, form_id) · credentials · timeline · my_conditions · policy(policy_id) ·
+    policies · call(phone) · none"""
+
+    kind: Literal["education", "schedule", "apply", "docs", "form", "checklist", "my_info", "contact", "more", "receiving"]
+    title: str
+    detail: str | None = None
+    action: Literal["checklist", "form", "credentials", "timeline", "my_conditions", "policy", "policies", "call", "none"]
+    policy_id: int | None = None
+    form_id: str | None = None
+    phone: str | None = None
+
+
+class ChatGuide(BaseModel):
+    cards: list[PolicyCard]
+    compare: PolicyCompare | None
+    next_steps: list[NextStep]  # 항상 하나 이상
+
+
 class ChatResponse(BaseModel):
     type: Literal["policy", "counsel", "crisis", "document"]
     message: str | None  # policy 면 null
@@ -113,3 +185,4 @@ class ChatResponse(BaseModel):
     handoff: Handoff | None = None  # document 일 때만
     profile_changes: list[ProfileChange] = []  # 대화에서 찾은 프로필 변경 후보 (확인 카드, crisis 면 비움)
     plan: PersonalPlan | None = None  # policy 이고 넓은 질문일 때만 (내 조건 요약 · 신청 시점)
+    guide: ChatGuide | None = None  # policy 일 때만: 정책 카드 · 비슷한 정책 비교 · 다음에 할 일
