@@ -439,8 +439,15 @@ def same_kind_for(db: Session, user: User, policy_id: int, today: date) -> SameK
     if key is None or key.startswith("policy-"):
         return None
     best = SameKindPolicy(policy_id=me.policy_id, name=me.name, region=me.region, amount_text=me.amount_text)
-    reason = "지금 받고 있는 정책이에요" if me.receiving else f"내 조건에 맞는 {_KIND_TITLE[key]}{'은' if _has_final(_KIND_TITLE[key]) else '는'} 이것 하나예요"
-    return SameKind(kind_title=_KIND_TITLE[key], is_best=True, reason=f"{_KIND_RULE[key]}. {reason}", best=best, others=[])
+    title = _KIND_TITLE[key]
+    josa = "은" if _has_final(title) else "는"
+    if me.receiving:
+        reason = "지금 받고 있어서 같은 종류는 따로 신청하지 않아도 돼요"
+    elif key == "allowance":
+        reason = f"{title}{josa} 하나만 받을 수 있어요"
+    else:
+        reason = f"내 조건에 맞는 {title}{josa} 이것 하나예요"
+    return SameKind(kind_title=title, is_best=True, reason=reason, best=best, others=[])
 
 
 def _has_final(word: str) -> bool:

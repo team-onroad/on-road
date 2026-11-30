@@ -421,7 +421,7 @@ def test_policy_detail_same_kind_single(api, db_session):
     user = make_user(db_session)
     k = api.get(f"/api/policies/{one.id}", params={"user_id": str(user.id)}).json()["same_kind"]
     assert k["kind_title"] == "자립수당" and k["is_best"] is True and k["others"] == []
-    assert k["reason"] == "함께 받을 수 없어서 하나만 받아요. 내 조건에 맞는 자립수당은 이것 하나예요"
+    assert k["reason"] == "자립수당은 하나만 받을 수 있어요"
 
 
 def test_same_kind_group_lists_other_regions(api, db_session):
