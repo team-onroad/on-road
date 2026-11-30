@@ -432,7 +432,15 @@ def same_kind_for(db: Session, user: User, policy_id: int, today: date) -> SameK
                 reason=f"같은 종류인 '{item.name}'{'이' if _has_final(item.name) else '가'} 내 조건에서 더 유리해요",
                 best=best, others=others,
             )
-    return None
+    # 같은 종류가 내 로드맵에 하나뿐이어도 (자립수당처럼) 같은 종류 영역은 보여 준다: 하나만 받는 까닭 + 전체 보기
+    items = [i for g in rm.stages for i in g.items]
+    me = next((i for i in items if i.policy_id == policy_id), None)
+    key = _kind_key(me) if me is not None else None
+    if key is None or key.startswith("policy-"):
+        return None
+    best = SameKindPolicy(policy_id=me.policy_id, name=me.name, region=me.region, amount_text=me.amount_text)
+    reason = "지금 받고 있는 정책이에요" if me.receiving else f"내 조건에 맞는 {_KIND_TITLE[key]}{'은' if _has_final(_KIND_TITLE[key]) else '는'} 이것 하나예요"
+    return SameKind(kind_title=_KIND_TITLE[key], is_best=True, reason=f"{_KIND_RULE[key]}. {reason}", best=best, others=[])
 
 
 def _has_final(word: str) -> bool:

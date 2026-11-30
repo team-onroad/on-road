@@ -415,6 +415,15 @@ def test_policy_detail_same_kind(api, db_session):
     assert api.get(f"/api/policies/{big.id}").json()["same_kind"] is None
 
 
+def test_policy_detail_same_kind_single(api, db_session):
+    """같은 종류가 내 조건에 하나뿐인 자립수당도 상세에 같은 종류 영역이 나온다 (하나만 받는 까닭 + 전체 보기)"""
+    one = make_policy(db_session, name="자립준비청년 자립수당 지급", support_amount="월 50만 원", target_description="청년")
+    user = make_user(db_session)
+    k = api.get(f"/api/policies/{one.id}", params={"user_id": str(user.id)}).json()["same_kind"]
+    assert k["kind_title"] == "자립수당" and k["is_best"] is True and k["others"] == []
+    assert k["reason"] == "함께 받을 수 없어서 하나만 받아요. 내 조건에 맞는 자립수당은 이것 하나예요"
+
+
 def test_same_kind_group_lists_other_regions(api, db_session):
     """같은 종류 전체: 내 지역 것을 고르고, 다른 지역 것도 금액 큰 순으로 (금액 모르면 뒤)"""
     mine = make_policy(db_session, name="인천 자립정착금 지원", region="인천", agency="인천광역시", support_amount="1,000만 원")
