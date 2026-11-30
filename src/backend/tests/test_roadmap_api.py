@@ -12,7 +12,7 @@ ITEM_KEYS = {
     "policy_id", "policy_key", "name", "agency", "category", "eligibility", "amount_won", "amount_cycle",
     "amount_text", "benefit", "period_years", "max_total_won", "apply_from", "until", "apply_note",
     "age_until", "age_max", "region", "kind", "kind_title", "pick_reason", "alternatives",
-    "receiving", "started_on", "education",
+    "receiving", "started_on", "education", "for_family",
 }
 
 
@@ -540,3 +540,22 @@ def test_policy_detail_required_education(api, db_session):
     plain = make_policy(db_session)
     assert api.get(f"/api/policies/{settle.id}").json()["required_education"] == "settlement"
     assert api.get(f"/api/policies/{plain.id}").json()["required_education"] is None
+
+
+def test_family_policies_marked_in_roadmap(api, db_session):
+    """동생 나이가 맞는 아동 정책은 로드맵에서 for_family=sibling 으로 '지금' 맨 뒤에, 받는 돈 합계에는 안 들어간다"""
+    user = make_user(db_session)
+    make_policy(db_session, policy_key="P001", name="자립준비청년 자립수당 지급", support_amount="월 50만 원", target_description="청년")
+    make_policy(db_session, policy_key="C001", name="아동발달지원계좌 지원", age_max=17,
+                support_amount="월 10만 원", target_description="아동")
+    api.patch(f"/api/users/{user.id}", json={"family": [{"relation": "sibling", "birth_date": "2013-05-01"}]})
+    data = api.get(f"/api/users/{user.id}/policy-roadmap").json()
+    now = _stage(data, "now")["items"]
+    assert [(i["name"], i["for_family"]) for i in now] == [
+        ("자립준비청년 자립수당 지급", None), ("아동발달지원계좌 지원", "sibling")]
+    assert data["summary"]["monthly_won"] == 500000 and data["summary"]["match_count"] == 1
+    api.patch(f"/api/users/{user.id}", json={"family": [{"relation": "child", "birth_date": "2022-01-01"}]})
+    now = _stage(api.get(f"/api/users/{user.id}/policy-roadmap").json(), "now")["items"]
+    assert now[-1]["for_family"] == "child"
+    rec = api.get(f"/api/users/{user.id}/recommended-policies").json()
+    assert [r["name"] for r in rec] == ["자립준비청년 자립수당 지급"]  # 가족 몫은 '나에게 맞는' 추천에서 뺀다

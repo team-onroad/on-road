@@ -107,6 +107,18 @@ def for_family(user: User, policy: Policy, today: date) -> bool:
     return any(judge_age(a, policy.age_min, policy.age_max) == "match" for a in family_ages_for(user, policy, today))
 
 
+def family_for(user: User, policy: Policy, today: date) -> str | None:
+    """for_family 정책이 누구 몫인지: 나이가 맞는 가족이 동생뿐이면 sibling, 자녀뿐이면 child, 둘 다면 family"""
+    if not for_family(user, policy, today):
+        return None
+    members = getattr(user, "family", None) or []
+    if is_in_care_child_policy(getattr(policy, "name", "") or "", policy.target_description):
+        members = [m for m in members if m.relation == "sibling"]
+    rel = {m.relation for m in members
+           if judge_age(calc_age(m.birth_date, today), policy.age_min, policy.age_max) == "match"}
+    return rel.pop() if len(rel) == 1 else "family"
+
+
 def eligibility_for(user: User, policy: Policy, today: date) -> Eligibility:
     age = calc_age(user.birth_date, today)
     return Eligibility(

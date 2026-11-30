@@ -76,6 +76,9 @@ class RoadmapItem(BaseModel):
     started_on: date | None = None  # 받기 시작한 날 (받는 중일 때 사용자가 넣은 값, 모르면 null)
     # 들어야 받을 수 있는 교육 (자립정착금 의무교육 등)과 사용자가 이수했는지. 교육 조건이 없으면 null
     education: RoadmapEducation | None = None
+    # 본인이 아니라 가족 몫 (나이가 맞는 가족): sibling 동생 · child 자녀 · family 둘 다. 내 정책이면 null.
+    # 받는 돈 합계 · 같은 종류 고르기에서 빠지고 '지금 신청할 수 있어요' 맨 뒤에 온다
+    for_family: Literal["sibling", "child", "family"] | None = None
 
 
 class RoadmapStageGroup(BaseModel):

@@ -22,7 +22,7 @@ from app.schemas.roadmap import (
     SameKindGroup, SameKindPicked, SameKindRow,
 )
 from app.schemas.policies import SameKind, SameKindPolicy
-from app.services.policies import candidate_policies, eligibility_for
+from app.services.policies import candidate_policies, eligibility_for, family_for
 from app.services.credentials import done_educations, required_education, roadmap_education
 from app.services.saved_policies import receiving as receiving_policies
 from db.models import Policy, User
@@ -140,6 +140,8 @@ _KIND_TITLE = {key: title for key, title, _ in _SAME_KIND}
 
 
 def _kind_key(item: RoadmapItem) -> str:
+    if item.for_family:  # 가족 몫은 내 정책과 같은 종류로 묶지 않는다
+        return f"policy-{item.policy_id}"
     for key, _, pattern in _SAME_KIND:
         if pattern.search(item.name):
             return key
@@ -248,6 +250,7 @@ def _monthly_equivalent(item: RoadmapItem) -> int:
 
 def _sort_key(item: RoadmapItem):
     return (
+        item.for_family is not None,  # 가족 몫은 맨 뒤에
         item.receiving,  # 받고 있는 정책은 새로 신청할 것들 뒤로
         item.eligibility != "match",
         item.apply_from or date.max,
@@ -274,6 +277,9 @@ def build_roadmap(db: Session, user: User, today: date) -> PolicyRoadmap:
     groups: dict[str, list[RoadmapItem]] = {s: [] for s in STAGE_TITLES}
     for p in pool:
         stage, item = _item(p, user, today, leave, in_care=in_care)
+        item.for_family = family_for(user, p, today)
+        if item.for_family:  # 동생 · 자녀 몫: 내 퇴소일과 상관없이 지금 단계에
+            stage, item.apply_from, item.apply_note = "now", None, "지금 신청"
         groups[stage].append(item)
     for p in later:
         stage, item = _item(p, user, today, leave, at_leave_only=True)
@@ -283,7 +289,8 @@ def build_roadmap(db: Session, user: User, today: date) -> PolicyRoadmap:
     _pick_same_kind(groups)
 
     items = [i for g in groups.values() for i in g]
-    matched = [i for i in items if i.eligibility == "match" and i.amount_won is not None]
+    # 가족 몫은 내가 받는 돈에 더하지 않는다
+    matched = [i for i in items if i.eligibility == "match" and i.amount_won is not None and not i.for_family]
     new = [i for i in matched if not i.receiving]
     return PolicyRoadmap(
         base_date=leave,
@@ -292,7 +299,7 @@ def build_roadmap(db: Session, user: User, today: date) -> PolicyRoadmap:
             monthly_won=_max_sum([i for i in matched if i.amount_cycle == "monthly"]),
             once_won=_max_sum([i for i in matched if i.amount_cycle in ("once", None)]),
             policy_count=len(items),
-            match_count=sum(1 for i in items if i.eligibility == "match"),
+            match_count=sum(1 for i in items if i.eligibility == "match" and not i.for_family),
             receiving_count=sum(1 for i in items if i.receiving),
             receiving_monthly_won=_max_sum(
                 [i for i in items if i.receiving and i.amount_won is not None and i.amount_cycle == "monthly"]),
@@ -328,7 +335,7 @@ def personal_plan(db: Session, user: User, today: date, roadmap: PolicyRoadmap |
         return None
     # 받고 있는 정책은 '더 받을 수 있는 것' 목록에 넣지 않는다
     items = [i for g in rm.stages for i in g.items
-             if i.eligibility == "match" and i.amount_won is not None and not i.receiving]
+             if i.eligibility == "match" and i.amount_won is not None and not i.receiving and not i.for_family]
     return PersonalPlan(
         base_date=rm.base_date,
         d_day=rm.d_day,
@@ -385,8 +392,9 @@ def recommend(db: Session, user: User, today: date, limit: int = RECOMMEND_LIMIT
     rm = build_roadmap(db, user, today)
     soon = rm.base_date is not None and (rm.base_date - today).days <= SOON_LEAVE_DAYS
     rows = []
-    # 받고 있는 정책은 새로 추천하지 않는다
-    pairs = [(g, i) for g in rm.stages for i in g.items if (g.stage != "at_leave" or soon) and not i.receiving]
+    # 받고 있는 정책 · 동생 · 자녀 몫 정책은 '나에게 맞는' 추천에 넣지 않는다
+    pairs = [(g, i) for g in rm.stages for i in g.items
+             if (g.stage != "at_leave" or soon) and not i.receiving and not i.for_family]
     if user.status in BEFORE_LEAVE_STATUSES and not soon:
         # 사전신청도 신청이 60일 안에 열리는 것만
         pairs = [(g, i) for g, i in pairs
