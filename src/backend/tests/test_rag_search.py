@@ -81,9 +81,10 @@ def make_searcher(collection, answer=None, max_distance=1.0):
 
 def test_signature_matches_spec():
     sig = inspect.signature(policy_search.search_policies)
-    assert list(sig.parameters) == ["question", "candidate_policy_keys", "top_k", "answer"]
+    assert list(sig.parameters) == ["question", "candidate_policy_keys", "top_k", "answer", "context"]
     assert sig.parameters["top_k"].default == 5
     assert sig.parameters["answer"].default is True  # False: 답변 없이 근거만
+    assert sig.parameters["context"].default is None  # 상담의 [내 조건]
 
 
 # --- 청크 ---
@@ -689,3 +690,80 @@ def test_related_lookup_failure_keeps_answer(collection, monkeypatch):
     out = searcher("자립수당 매월 얼마 받나요?", ["P001"])
     RagOutput.model_validate(out)
     assert out["status"] == "answered" and out["answer"] and not any(e.get("related") for e in out["evidences"])
+
+
+# --- 상담의 [내 조건] (context) ---
+
+CONTEXT = {
+    "title": "앱에 등록된 사용자 정보와 앱 규칙 판정",
+    "profile": "- 나이: 만 21세\n- 사는 곳: 서울 서초구\n- 상황: 퇴소 후 (퇴소한 지 1년 2개월)",
+    "policies": {"P001": "자립수당: 나이·지역 조건 맞음; 자립수당 자립교육: 아직 안 들음",
+                 "P999": "다른 정책: 나이·지역 조건 맞음"},
+}
+
+
+def test_context_adds_profile_evidence_last(collection):
+    answer = FakeAnswer()
+    make_searcher(collection, answer)("자립수당", ["P001"], top_k=3, context=CONTEXT)
+    hits = answer.calls[0][1]
+    mine = hits[-1]
+    assert mine["kind"] == "profile" and mine["policy_key"] is None
+    assert "만 21세" in mine["content"]
+    # 근거로 뽑힌 정책의 판정만 (다른 정책 판정은 넣지 않는다)
+    assert "자립수당 자립교육: 아직 안 들음" in mine["content"]
+    assert "P999" not in mine["content"] and "다른 정책" not in mine["content"]
+    assert all(h.get("kind") != "profile" for h in hits[:-1])
+
+
+def test_context_sentence_cites_my_info_and_is_not_an_evidence_card(collection):
+    answer = FakeAnswer()
+    searcher = make_searcher(collection, answer)
+    searcher("자립수당", ["P001"], top_k=3, context=CONTEXT)
+    n = len(answer.calls[0][1])
+    answer.reply = draft(("등록된 정보로는 만 21세라 나이 조건이 맞습니다.", [n]), ("자립수당을 지원합니다.", [1]))
+    out = searcher("자립수당", ["P001"], top_k=3, context=CONTEXT)
+    assert "만 21세라 나이 조건이 맞습니다. (출처: 내 등록 정보)" in out["answer"]
+    assert out["evidences"] and all(e["policy_key"] == "P001" for e in out["evidences"])
+    assert RagOutput.model_validate(out).status == "answered"
+
+
+def test_without_context_nothing_changes(collection):
+    answer = FakeAnswer()
+    make_searcher(collection, answer)("자립수당", ["P001"], top_k=3)
+    assert all(h.get("kind") != "profile" for h in answer.calls[0][1])
+
+
+def test_context_fallback_does_not_name_my_info_as_policy(collection):
+    out = make_searcher(collection, FakeAnswer(draft(("근거 번호 없는 문장입니다.", []))))(
+        "자립수당", ["P001"], top_k=3, context=CONTEXT)
+    assert "내 등록 정보" not in out["answer"]
+
+
+def test_ask_is_appended_before_check_notice():
+    hits = [{"policy_name": "자립수당", "policy_key": "P001", "source": "", "content": "월 50만 원"}]
+    d = {**draft(("자립수당은 월 50만 원입니다.", [1])), "ask": "지금 대학에 다니고 있나요"}
+    answer = finalize(d, hits).answer
+    assert answer.endswith("지금 대학에 다니고 있나요? " + CHECK_NOTICE)
+
+
+@pytest.mark.parametrize("ask", [
+    "만 25세 이하인가요?",  # 근거에 없는 숫자
+    "질문하신 분은 신청 가능합니다?",  # 단정
+    "가" * 81,  # 너무 김
+    123,
+])
+def test_bad_ask_is_dropped(ask):
+    hits = [{"policy_name": "자립수당", "policy_key": "P001", "source": "", "content": "월 50만 원"}]
+    answer = finalize({**draft(("자립수당은 월 50만 원입니다.", [1])), "ask": ask}, hits).answer
+    assert answer == "자립수당은 월 50만 원입니다. (출처: 자립수당) " + CHECK_NOTICE
+
+
+def test_format_evidence_marks_my_info():
+    from rag.prompts import format_evidence
+
+    text = format_evidence([
+        {"policy_name": "자립수당", "source": "", "content": "월 50만 원"},
+        {"policy_name": "내 등록 정보", "source": "", "content": "- 나이: 만 21세", "kind": "profile"},
+    ])
+    assert "(1) 정책명: 자립수당" in text
+    assert "(2) [내 조건] 내 등록 정보" in text and "만 21세" in text

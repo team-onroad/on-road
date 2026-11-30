@@ -1204,7 +1204,8 @@ data: {"stage": "search", "text": "관련 정책을 찾는 중"}
 `/search` API는 백엔드가 만들고, 그 안에서 AI 담당이 `src/rag/`에 만든 함수를 호출한다. AI 담당은 아래 형식으로 함수를 제공한다.
 
 ```python
-def search_policies(question: str, candidate_policy_keys: list[str], top_k: int = 5) -> dict:
+def search_policies(question: str, candidate_policy_keys: list[str], top_k: int = 5,
+                    answer: bool = True, context: dict | None = None) -> dict:
     ...
 ```
 
@@ -1215,6 +1216,8 @@ def search_policies(question: str, candidate_policy_keys: list[str], top_k: int 
 | question | 사용자 질문 원문 |
 | candidate_policy_keys | 백엔드가 연령·지역 필터와 서비스 노출 조건으로 걸러낸 정책 키 목록 (예: `["P001", "P007"]`). 이 목록 안에서만 검색 |
 | top_k | 가져올 근거 청크 최대 개수 |
+| answer | False 면 답변 문장 없이 근거만 (분야별 보기) |
+| context | 상담(3.15)에서만: [내 조건] `{"title", "profile": "사용자 정보 여러 줄", "policies": {policy_key: "앱 판정 한 줄"}}` (app/services/ask_context.py). 이름 · 전화번호 · 생년월일 · 주소 · 가족 이름은 없고 만 나이 · 시·도 · 시·군·구 · 상황 · 남은 날 · 받고 있는 지원 · 이수한 교육 · 등록되지 않은 정보만 있다 |
 
 **출력**
 
@@ -1232,6 +1235,7 @@ def search_policies(question: str, candidate_policy_keys: list[str], top_k: int 
 - 답변에서 지원 금액·자격·신청 가능 여부를 근거 없이 만들지 않는다 (계획서 7.3).
 - 백엔드는 `evidences`를 `policy_key`별로 묶어서 정책 정보와 함께 3.5 응답을 만든다.
 - 후보 목록이 비어 있으면 백엔드가 함수를 호출하지 않고 바로 `no_evidence`로 응답한다.
+- `context` 가 있으면 RAG 는 근거 맨 끝에 [내 조건] 하나(사용자 정보 + 근거로 뽑힌 정책들의 앱 판정)를 붙여 답변 AI 에 준다. 답변은 결론을 먼저, 이 사람 기준으로 쓴다. [내 조건]으로 쓴 문장은 `(출처: 내 등록 정보)` 로 표시되고, [내 조건]은 `evidences` 에 넣지 않는다. 등록된 정보만으로 결론을 낼 수 없으면 질문 하나를 답 끝에 붙인다. 백엔드 캐시 키에는 [내 조건] 요약값이 들어간다.
 - 근거는 찾았지만 답변 LLM 이 늦거나(12초) 실패하면 `"fallback": True` 를 붙여 근거 정책 안내 문장과 근거를 돌려준다. 백엔드는 이 결과를 캐시하지 않는다 (없으면 `False`).
 - 질문 임베딩(OpenAI)이 실패해도 낱말 검색으로 근거를 찾아 같은 형식(`"fallback": True`, `score` 는 `null`)으로 돌려준다. 낱말이 충분히 맞지 않으면 `no_evidence`. Chroma 오류만 예외로 올라간다 (→ 503).
 - `evidences` 는 답변 근거가 먼저이고, 그 뒤에 답변에는 안 썼지만 질문과 뜻이 가까운 후보 정책(최대 3개)이 `"related": true` 로 붙는다. 백엔드는 똑같이 정책별 카드로 묶으므로 답변 근거 카드 뒤에 비슷한 정책 카드가 나온다. 백엔드는 근거가 모두 `related` 인 정책 카드에 `results[].related = true` 를 붙여 앱이 '비슷한 정책'으로 나눠 보여 주게 한다 (3.5).

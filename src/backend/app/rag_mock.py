@@ -42,7 +42,9 @@ def _matched(token: str, text: str) -> str | None:
     return None
 
 
-def search_policies(question: str, candidate_policy_keys: list[str], top_k: int = 5, answer: bool = True) -> dict:
+def search_policies(question: str, candidate_policy_keys: list[str], top_k: int = 5, answer: bool = True,
+                    context: dict | None = None) -> dict:
+    """context([내 조건])는 낱말 검색이라 쓰지 않는다 (실제 RAG 와 모양만 같게)"""
     policies = _dummy_policies()
     tokens = _tokens(question)
     scored: list[tuple[float, int, str, list[str]]] = []

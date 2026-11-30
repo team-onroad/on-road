@@ -1,5 +1,6 @@
 """정책 상세·검색 처리 (docs/api.md 1.3, 1.4, 3.5, 3.6, 4장 / docs/db-schema.md 3.2, 5.3)."""
 
+import inspect
 import logging
 import re
 from datetime import date
@@ -245,22 +246,38 @@ def _normalize(question: str) -> str:
     return " ".join(question.split()).lower()
 
 
-def _call_rag(rag: SearchPolicies, question: str, keys: list[str], answer: bool = True) -> RagOutput:
+def _call_rag(rag: SearchPolicies, question: str, keys: list[str], answer: bool = True, context=None) -> RagOutput:
+    """context: 상담 답변에 쓰는 [내 조건] (ask_context.AskContext). 있으면 답변 AI 가 이 사람 기준으로 답한다"""
     # 실제 서버의 RAG 함수만 캐시한다 (테스트에서 바꿔 끼운 함수는 매번 부른다)
     if rag is not get_search_policies():
-        return _call_rag_now(rag, question, keys, answer)
-    key = (_normalize(question), tuple(sorted(keys)), answer)
-    output = RAG_CACHE.get_or_set(key, lambda: _call_rag_now(rag, question, keys, answer))
+        return _call_rag_now(rag, question, keys, answer, context)
+    # 같은 질문이라도 조건이 다르면 답이 달라서 조건 요약값도 키에 넣는다
+    key = (_normalize(question), tuple(sorted(keys)), answer, context.digest() if context is not None else None)
+    output = RAG_CACHE.get_or_set(key, lambda: _call_rag_now(rag, question, keys, answer, context))
     if output.fallback:
         RAG_CACHE.discard(key)  # 답변 AI 가 늦어 대신한 결과는 다시 쓰지 않는다 (다음엔 제대로 답하게)
     return output
 
 
-def _call_rag_now(rag: SearchPolicies, question: str, keys: list[str], answer: bool = True) -> RagOutput:
+def _takes_context(rag: SearchPolicies) -> bool:
+    """context 를 받는 RAG 함수인지 (테스트에서 바꿔 끼운 예전 모양 함수는 질문 · 후보만 받는다)"""
+    try:
+        params = inspect.signature(rag).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "context" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
+
+
+def _call_rag_now(rag: SearchPolicies, question: str, keys: list[str], answer: bool = True, context=None) -> RagOutput:
     # 질문 내용은 로그에 남기지 않는다. 예외 메시지에 질문이 들어 있을 수 있어 예외 종류만 남긴다.
     try:
         question = pii.mask(question)  # 검색 질문도 OpenAI 로 나가므로 개인정보를 가린다
-        raw = rag(question, keys) if answer else rag(question, keys, answer=False)
+        if not answer:
+            raw = rag(question, keys, answer=False)
+        elif context is not None and _takes_context(rag):
+            raw = rag(question, keys, context=context.for_rag())
+        else:
+            raw = rag(question, keys)
     except Exception as e:
         logger.error("RAG 함수 오류: %s", type(e).__name__)
         raise rag_unavailable() from None
@@ -314,15 +331,23 @@ def browse(db: Session, user: User, today: date, category: str | None = None) ->
     )
 
 
-def search(db: Session, user: User, question: str, today: date, rag: SearchPolicies, answer: bool = True) -> SearchResponse:
-    """answer=False: 답변 문장 없이 정책 카드만 (분야별로 보기). 답변을 만드는 LLM 을 부르지 않아 빠르다"""
+def search(db: Session, user: User, question: str, today: date, rag: SearchPolicies, answer: bool = True,
+           personal: bool = False, roadmap=None) -> SearchResponse:
+    """answer=False: 답변 문장 없이 정책 카드만 (분야별로 보기). 답변을 만드는 LLM 을 부르지 않아 빠르다.
+    personal=True (상담): 앱에 등록된 정보와 앱 판정([내 조건])을 답변 AI 에 같이 줘서 이 사람 기준으로 답하게 한다.
+    roadmap: 이미 만든 맞춤 로드맵 (같은 종류 중 더 유리한 정책 · 신청 시기에 씀)"""
     age = calc_age(user.birth_date, today)
     candidates = candidate_policies(db, age, user.region, user, today)
     if not candidates:
         return NO_EVIDENCE  # 후보가 없으면 RAG 를 호출하지 않는다 (api.md 4장)
 
     by_key = {p.policy_key: p for p in candidates}
-    output = _call_rag(rag, question, list(by_key), answer)
+    context = None
+    if personal and answer:
+        from app.services import ask_context
+
+        context = ask_context.build(db, user, candidates, today, roadmap)
+    output = _call_rag(rag, question, list(by_key), answer, context)
     if output.status == "no_evidence":
         return NO_EVIDENCE
 
