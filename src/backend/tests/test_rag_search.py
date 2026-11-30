@@ -299,11 +299,16 @@ def test_guard_handles_broken_draft(bad_draft):
     assert finalize(bad_draft, HITS).fallback
 
 
+def test_guard_fixes_wrong_amount_to_evidence():
+    # 근거 금액이 하나면 다른 금액은 그 금액으로 고친다 (버리지 않음)
+    out = finalize(draft(("자립수당은 매월 70만 원을 지급해요.", [1])), HITS)
+    assert not out.fallback and out.answer.startswith("자립수당은 매월 50만 원을 지급해요.")
+
+
 @pytest.mark.parametrize(
     "bad",
     [
-        "자립수당은 매월 70만 원을 지급해요.",  # 근거에 없는 숫자
-        "보호종료 3년 이내라면 받을 수 있어요.",
+        "보호종료 3년 이내라면 받을 수 있어요.",  # 근거에 없는 숫자 (금액이 아님)
         "질문하신 분은 신청 가능합니다.",  # 신청 가능 단정
         "회원님은 자립수당 지원 대상이에요.",
         "자격이 충분해요.",
@@ -812,6 +817,27 @@ def test_same_amount_in_other_unit_is_kept(sentence, evidence):
     assert finalize(draft((sentence, [1])), hits).answer.startswith(sentence)
 
 
-def test_different_amount_is_still_dropped():
-    hits = [{"policy_name": "정책", "policy_key": "P001", "source": "", "content": "월 500,000원 지급"}]
+def test_wrong_amount_is_fixed_to_the_only_amount_in_evidence():
+    hits = [{"policy_name": "정책", "policy_key": "P001", "source": "", "content": "월 500,000원 지급, 보호종료 후 5년"}]
+    answer = finalize(draft(("매월 60만 원을 받습니다.", [1])), hits).answer
+    assert answer.startswith("매월 50만 원을 받습니다. (출처: 정책)")
+
+
+def test_wrong_amount_with_several_amounts_in_evidence_is_dropped():
+    hits = [{"policy_name": "정책", "policy_key": "P001", "source": "", "content": "월 500,000원, 연 1,000,000원"}]
     assert finalize(draft(("매월 60만 원을 받습니다.", [1])), hits).fallback
+
+
+def test_wrong_non_amount_number_is_not_fixed():
+    hits = [{"policy_name": "정책", "policy_key": "P001", "source": "", "content": "월 500,000원, 보호종료 후 5년"}]
+    # 금액은 고칠 수 있어도 기간(6년)이 근거와 다르면 버린다
+    assert finalize(draft(("매월 60만 원을 6년 동안 받습니다.", [1])), hits).fallback
+
+
+@pytest.mark.parametrize(("won", "text"), [
+    (500_000, "50만 원"), (10_000_000, "1,000만 원"), (12_500, "12,500원"), (150_000_000, "150,000,000원"),
+])
+def test_won_text(won, text):
+    from rag.guard import won_text
+
+    assert won_text(won) == text

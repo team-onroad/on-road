@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
 
-from rag.guard import CHECK_NOTICE, MISSING_NOTICE, _check_sentence, _valid_refs, has_assertion, unsupported_numbers
+from rag.guard import _INLINE_CITE_RE, CHECK_NOTICE, MISSING_NOTICE, _check_sentence, _valid_refs, has_assertion, unsupported_numbers
 from rag.policy_search import PolicySearcher
 from rag.settings import PROJECT_ROOT
 
@@ -58,6 +58,7 @@ class Record:
     facts_found: list[str]
     draft_sentences: int = 0
     draft_rejected: int = 0  # 환각 검사에 걸려 버려진 초안 문장
+    draft_fixed: int = 0  # 근거와 다른 금액을 근거 금액으로 고쳐 남긴 초안 문장
     draft_mixed: int = 0  # 서로 다른 정책 근거를 함께 쓴 초안 문장
     final_unsupported: list[str] = field(default_factory=list)  # 최종 답변의 근거 없는 숫자 (0 이어야 함)
     final_assertion: bool = False  # 최종 답변의 자격 단정 (False 여야 함)
@@ -127,9 +128,12 @@ def evaluate_one(searcher: PolicySearcher, recorder: RecordingAnswer, q: dict, k
         sents = draft.get("sentences") if isinstance(draft.get("sentences"), list) else []
         rec.draft_sentences = len(sents)
         for s in sents:
-            if _check_sentence(s, used_hits) is None:
+            checked = _check_sentence(s, used_hits)
+            if checked is None:
                 rec.draft_rejected += 1
                 continue
+            if checked[0] != _INLINE_CITE_RE.sub("", s["text"]).strip():
+                rec.draft_fixed += 1
             refs = _valid_refs(s.get("evidence") if isinstance(s, dict) else [], len(used_hits))
             if len({used_hits[r - 1]["policy_key"] for r in refs}) > 1:
                 rec.draft_mixed += 1
@@ -170,6 +174,7 @@ def summarize(records: list[Record]) -> dict:
         "환각": {
             "AI 초안 문장 수": draft,
             "환각 검사에 걸려 버려진 초안 문장 비율": _ratio(sum(r.draft_rejected for r in records), draft),
+            "근거 금액으로 고쳐 남긴 초안 문장 비율": _ratio(sum(r.draft_fixed for r in records), draft),
             "최종 답변에 근거 없는 숫자가 남은 질문 수": sum(bool(r.final_unsupported) for r in records),
             "최종 답변에 자격 단정이 남은 질문 수": sum(r.final_assertion for r in records),
         },

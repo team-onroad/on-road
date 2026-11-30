@@ -66,9 +66,10 @@ def test_hallucinated_and_mixed_draft_sentences_are_counted(searcher):
     s.answer = rec
     r = evaluate_one(s, rec, {"id": "A", "type": "answerable", "question": "자립수당 매월 지급 대학 진학",
                               "expect_keys": ["P001"], "expect_facts": ["50만", "70만"]}, ["P001", "G001"])
-    assert r.draft_sentences == 3 and r.draft_rejected == 1 and r.draft_mixed == 1
+    # 근거 금액이 하나(50만 원)라 70만 원 문장은 버리지 않고 50만 원으로 고친다
+    assert r.draft_sentences == 3 and r.draft_rejected == 0 and r.draft_fixed == 1 and r.draft_mixed == 1
     assert r.hit and r.rank >= 1
-    assert r.facts_found == ["50만"]  # 근거 없는 70만은 최종 답변에서 빠짐
+    assert r.facts_found == ["50만"]  # 근거 없는 70만은 최종 답변에 남지 않음
     assert r.final_unsupported == [] and r.final_assertion is False
 
 

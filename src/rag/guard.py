@@ -4,6 +4,7 @@ LLM 초안은 문장마다 근거 번호를 단다: {"sentences": [{"text": ...,
 문장 단위로 아래에 걸리면 그 문장을 버린다.
 - 근거 번호가 없거나 범위 밖이다
 - 그 문장이 단 근거에 없는 숫자(금액·기간·나이·날짜)가 들어 있다
+  (단위만 다른 같은 금액은 통과, 근거에 금액이 하나뿐인데 다른 금액을 썼으면 그 금액으로 고쳐 남긴다)
 - 사용자가 신청 가능하다·대상이다라고 단정한다
   ("온라인으로 신청할 수 있습니다" 같은 신청 방법 안내는 막지 않는다)
 남은 문장이 없으면 근거 정책 이름만 알려주는 고정 문장으로 바꾼다.
@@ -103,6 +104,35 @@ def _valid_refs(evidence: object, n: int) -> list[int]:
     return list(dict.fromkeys(refs))
 
 
+def won_text(won: int) -> str:
+    """500000 → "50만 원", 10000000 → "1,000만 원", 12500 → "12,500원" (1억 원 이상은 "150,000,000원")"""
+    if won < 100_000_000 and won >= 10_000 and won % 10_000 == 0:
+        return f"{won // 10_000:,}만 원"
+    return f"{won:,}원"
+
+
+def fix_amounts(text: str, evidence_text: str) -> str | None:
+    """문장의 금액이 근거와 다를 때 근거 금액으로 바꾼 문장. 못 고치면 None.
+    근거(그 문장이 단 근거)에 서로 다른 금액이 딱 하나일 때만 고친다: 어느 금액인지 모르는데 바꾸면 더 틀릴 수 있다.
+    금액이 아닌 숫자(나이 · 기간 · 날짜)가 근거와 다르면 고치지 않는다"""
+    wons = {won for _, won in _amounts(evidence_text)}
+    if len(wons) != 1:
+        return None
+    target = next(iter(wons))
+
+    def repl(m: re.Match) -> str:
+        try:
+            won = round(float(m.group(1).replace(",", "")) * _AMOUNT_UNIT[m.group(2)])
+        except ValueError:
+            return m.group(0)
+        return m.group(0) if won == target else won_text(target)
+
+    fixed = _AMOUNT_RE.sub(repl, text)
+    if fixed == text or unsupported_numbers(fixed, evidence_text):
+        return None
+    return fixed
+
+
 def _check_sentence(sentence: object, hits: list[dict]) -> tuple[str, list[int]] | None:
     if not isinstance(sentence, dict) or not isinstance(sentence.get("text"), str):
         return None
@@ -116,9 +146,15 @@ def _check_sentence(sentence: object, hits: list[dict]) -> tuple[str, list[int]]
     if has_assertion(text):
         return None
     if unsupported_numbers(text, _evidence_text(hits, refs)):
-        refs = _repair_refs(text, refs, hits)
-        if refs is None:
-            return None
+        fixed = _repair_refs(text, refs, hits)
+        if fixed is not None:
+            refs = fixed
+        else:
+            # 근거와 다른 금액: 그 문장이 단 근거에 금액이 하나뿐이면 그 금액으로 고쳐 남긴다 (여럿이면 버림)
+            corrected = fix_amounts(text, _evidence_text(hits, refs))
+            if corrected is None:
+                return None
+            text = corrected
     return text, [r - 1 for r in refs]
 
 
