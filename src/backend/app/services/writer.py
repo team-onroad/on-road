@@ -770,6 +770,8 @@ def sync_layout(db: Session, doc: Document, *, add_fields: bool = True) -> bool:
             changed = True
             continue
         fix = {k: g.get(k) for k in LAYOUT_KEYS if g is not None and g.get(k) != f.get(k)}
+        if g is not None and g.get("easy_label") and g["easy_label"] != f.get("easy_label"):
+            fix["easy_label"] = g["easy_label"]  # 같은 묶음 같은 이름 칸 구분 (주소 우편번호 · 거주지 우편번호)
         if fix:
             f = {**f, **fix}
             changed = True

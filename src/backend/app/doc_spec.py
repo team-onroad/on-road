@@ -214,7 +214,24 @@ def from_form_spec(spec) -> list[dict]:
             options=(f.box or {}).get("options") if f.input_type == "checkbox" else (f.box or {}).get("choices"),
             multiple=bool((f.box or {}).get("multi")) and f.input_type == "checkbox",
         ))
+    _name_twins(fields)
     return fields
+
+
+def _name_twins(fields: list[dict]) -> None:
+    """같은 묶음에 같은 이름의 칸이 둘 이상이면 (주소 우편번호 · 거주지 우편번호) 바로 다음 칸 이름을 앞에 붙여 부른다.
+    화면에 '우편번호'가 두 번 나오지 않게 (easy_label 만 바꾸고 양식 칸 이름은 그대로)"""
+    seen: dict[tuple, int] = {}
+    for f in fields:
+        k = (f.get("section"), "".join(f["label"].split()))
+        seen[k] = seen.get(k, 0) + 1
+    for i, f in enumerate(fields):
+        k = (f.get("section"), "".join(f["label"].split()))
+        if seen[k] < 2 or f.get("easy_label"):
+            continue
+        nxt = next((g for g in fields[i + 1:] if g.get("section") == f.get("section")), None)
+        if nxt is not None:
+            f["easy_label"] = f"{nxt['label'].replace('*', '').strip()} {f['label']}"
 
 
 def template_spec(template_id: str) -> tuple[str, list[dict]]:

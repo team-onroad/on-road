@@ -322,12 +322,30 @@ def _merge_date_parts(raw: list[dict]) -> list[dict]:
     return out
 
 
+# 칸 주인을 가리키는 말: 묶음이 달라도 주인 + 칸 이름이 같으면 같은 칸이다 ('세대주' 묶음의 주민등록번호 = 다른 곳의 '세대주 주민등록번호')
+_OWNER_WORDS = ("법정대리인", "세대주", "배우자", "보호자", "후견인", "대리인", "신청인", "추천인", "본인")
+
+
+def _owner_key(section: str | None, label: str) -> tuple[str | None, str]:
+    flat_label = _flat(label)
+    for w in _OWNER_WORDS:
+        if w in flat_label and flat_label != w:
+            return w, flat_label.replace(w, "", 1).lstrip("의")
+    if section:
+        flat_sec = _flat(section)
+        for w in _OWNER_WORDS:
+            if w in flat_sec:
+                return w, flat_label
+    return section, flat_label
+
+
 def to_fields(raw: list[dict], form_text: str | None) -> list[dict]:
     """LLM 칸 목록 → documents.spec 칸. 기관 기재란은 버리고, PDF 글자가 있으면 거기 없는 칸 이름도 버린다"""
     source = _flat(form_text) if form_text else None
     raw = _merge_date_parts(raw)
     fields: list[dict] = []
     seen: set[tuple[str, str]] = set()
+    owners: set[tuple[str | None, str]] = set()  # (칸 주인, 칸 이름): 같은 사람의 같은 칸은 하나만
     taken: set[str] = set()
     # 같은 칸 이름이 여러 묶음에 있으면 (신청인 성명 · 대리인 성명 · 가족 1 성명) 묶음 이름을 붙여 부른다
     label_count: dict[str, int] = {}
@@ -340,13 +358,15 @@ def to_fields(raw: list[dict], form_text: str | None) -> list[dict]:
         section = " ".join(str(f.get("section") or "").split())[:40] or None
         # "신청일" · "작성일" 은 양식에 "년 월 일" 줄로만 있는 경우가 많다
         dated = flat in _DATE_LABELS and source is not None and "년월일" in source
-        if not label or (section, flat) in seen or (source is not None and not dated and not _in_source(label, source)):
+        if not label or (section, flat) in seen or _owner_key(section, label) in owners \
+                or (source is not None and not dated and not _in_source(label, source)):
             continue
         if any(w in flat for w in _OFFICE_WORDS) or (section and any(w in _flat(section) for w in _OFFICE_WORDS)):
             continue
         if not section and any(sec is None and fl == flat for sec, fl in seen):
             continue
         seen.add((section, flat))
+        owners.add(_owner_key(section, label))
         other_person = is_other_person({"label": label, "section": section})
         kind = f.get("type") or f.get("input_type")
         input_type = kind if kind in _INPUT_TYPES else "text"

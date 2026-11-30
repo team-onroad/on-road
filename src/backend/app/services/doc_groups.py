@@ -227,4 +227,18 @@ def family_value(spec: dict, member) -> str | None:
 
 
 def hidden(doc: Document) -> set[str]:
-    return set((doc.interview or {}).get("group_hidden") or [])
+    """줄인 줄의 칸. 저장해 둔 것(쓰는 칸) + 그 줄의 손으로 쓰는 칸(주민등록번호 · 서명)도 같이 숨긴다
+    (가족사항을 1명으로 줄였는데 2 · 3번째 줄 주민등록번호만 남아 '주민등록번호'가 이어 나오지 않게)"""
+    st = doc.interview or {}
+    out = set(st.get("group_hidden") or [])
+    count = st.get("groups") or {}
+    if not count:
+        return out
+    for base, g in groups(w._specs(doc)).items():
+        if base not in count:
+            continue
+        n = int(count[base])
+        for k, ids in g.rows.items():
+            if k - g.first + 1 > n:
+                out.update(ids)
+    return out
