@@ -89,7 +89,7 @@ def _item(policy: Policy, user: User, today: date, leave: date | None,
                 and extended_care_ok(policy.target_description))
     if extended:
         # 보호연장 중(18세 이상, 아직 보호 중)이고 연장한 사람도 받는 정책: 퇴소를 기다리지 않는다
-        stage, apply_from, note = "now", None, "보호를 연장한 지금 신청"
+        stage, apply_from, note = "now", None, "보호 중인 지금 신청"
     elif leave is not None and days is not None:
         stage, apply_from = "before_leave", leave - timedelta(days=days)
         note = f"퇴소 {days}일 전부터 미리 신청"
