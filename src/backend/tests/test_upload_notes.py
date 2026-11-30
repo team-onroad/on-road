@@ -47,3 +47,13 @@ def test_compose_field_answer_has_papers():
                       "names": ["제출서류"]}}
     out = doc_qa.compose("제출 서류 뭐 내야 돼?", ctx)["answer"]  # '제출' 이 있어도 칸 이야기
     assert "**가족관계증명서**" in out and "양식 아래 안내" in out
+
+
+def test_guide_shows_note_under_field():
+    """칸 설명에 그 칸의 '※' 안내를 붙인다 (다른 칸에는 안 붙는다)"""
+    from app.services import writer
+
+    notes = doc_qa.upload_notes(_doc())
+    g = writer._guide_with_notes({**SPEC, "guide": "낼 서류를 적어요"}, notes)
+    assert g.startswith("낼 서류를 적어요\n※ 재학증명서, 직전 학기 성적증명서")
+    assert writer._guide_with_notes({**SPEC, "label": "은행명", "guide": "은행 이름"}, notes) == "은행 이름"

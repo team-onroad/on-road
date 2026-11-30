@@ -318,17 +318,29 @@ def other_off(specs: dict[str, dict], rows: list[DocumentField]) -> set[str]:
     return {fid for fid, parent in other_parents(specs).items() if not picked_other(values.get(parent, ""))}
 
 
+def _guide_with_notes(spec: dict, notes: list[str] | None) -> str:
+    """올린 양식에서 이 칸 아래 '※ 제출 서류: A, B' 같은 안내를 칸 설명 끝에 붙인다 ('※ A, B')"""
+    from app.services import doc_qa
+
+    mine = doc_qa.notes_for(notes, spec) if notes else []
+    if not mine:
+        return spec["guide"]
+    lines = [f"※ {n.split(':', 1)[1].strip() if ':' in n else n}" for n in mine[:2]]
+    return "\n".join([spec["guide"], *lines]) if spec["guide"] else "\n".join(lines)
+
+
 def _to_field(row: DocumentField, spec: dict, groups: dict | None = None, hidden: set[str] | None = None,
-              other_of: str | None = None) -> DocField:
+              other_of: str | None = None, notes: list[str] | None = None) -> DocField:
     from app.services import doc_groups
 
     value = _value(row.segments)
     where = doc_groups.row_number(spec, groups) if groups else None
     return DocField(
         **{k: spec[k] for k in (
-            "field_id", "label", "easy_label", "section", "guide", "caution", "example", "outline",
+            "field_id", "label", "easy_label", "section", "caution", "example", "outline",
             "multiline", "essay", "required", "input_type", "value_source",
         )},
+        guide=_guide_with_notes(spec, notes),
         options=spec.get("options"),
         multiple=bool(spec.get("multiple")),
         items=confirm_items(spec),
@@ -386,6 +398,9 @@ def to_response(db: Session, doc: Document) -> DocumentResponse:
     gs = doc_groups.groups(specs)
     hidden = doc_groups.hidden(doc)
     parents = other_parents(specs)
+    from app.services import doc_qa
+
+    notes = doc_qa.upload_notes(doc)  # 올린 양식의 '※' 안내 (칸 설명에 붙인다)
     return DocumentResponse(
         document_id=doc.id,
         title=doc.title,
@@ -397,7 +412,7 @@ def to_response(db: Session, doc: Document) -> DocumentResponse:
         context=doc.context,
         progress=progress,
         next_field_id=nxt,
-        fields=[_to_field(r, specs[r.field_id], gs, hidden, parents.get(r.field_id)) for r in rows],
+        fields=[_to_field(r, specs[r.field_id], gs, hidden, parents.get(r.field_id), notes) for r in rows],
         groups=[DocGroup(**g) for g in doc_groups.info(doc)],
         notices=_notices(doc),
         exported_at=doc.exported_at,
@@ -967,8 +982,11 @@ def _field_response(db: Session, doc: Document, row: DocumentField, spec: dict) 
 def field_of(doc: Document, row: DocumentField, spec: dict) -> DocField:
     from app.services import doc_groups
 
+    from app.services import doc_qa
+
     specs = _specs(doc)
-    return _to_field(row, spec, doc_groups.groups(specs), doc_groups.hidden(doc), other_parents(specs).get(row.field_id))
+    return _to_field(row, spec, doc_groups.groups(specs), doc_groups.hidden(doc), other_parents(specs).get(row.field_id),
+                     doc_qa.upload_notes(doc))
 
 
 def field_completed() -> AppError:
