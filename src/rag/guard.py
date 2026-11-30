@@ -8,12 +8,16 @@ LLM 초안은 문장마다 근거 번호를 단다: {"sentences": [{"text": ...,
   ("온라인으로 신청할 수 있습니다" 같은 신청 방법 안내는 막지 않는다)
 남은 문장이 없으면 근거 정책 이름만 알려주는 고정 문장으로 바꾼다.
 남은 문장에는 "(출처: 복지로)" 처럼 근거 출처를 붙인다.
+상담에서는 근거 끝에 [내 조건](앱에 등록된 정보와 앱 판정)이 붙는다. 그 근거로 쓴 문장은 "(출처: 내 등록 정보)"로 구분된다.
+"ask"(등록 정보로 판단할 수 없을 때 사용자에게 묻는 질문 하나)는 검사를 통과하면 답 끝에 붙인다.
 """
 
 import re
 from dataclasses import dataclass
 
 CHECK_NOTICE = "자세한 조건은 공식 원문에서 꼭 확인하시기 바랍니다."
+PROFILE_LABEL = "내 등록 정보"
+ASK_MAX = 80  # 추가 질문 글자 수 상한
 MISSING_NOTICE = "질문하신 내용 중 일부는 제공된 자료에서 확인되지 않습니다. 담당 기관에 문의하시기 바랍니다."
 
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
@@ -128,6 +132,18 @@ def _repair_refs(text: str, refs: list[int], hits: list[dict]) -> list[int] | No
     return fixed
 
 
+def check_ask(ask: object, hits: list[dict]) -> str | None:
+    """추가 질문 하나. 근거에 없는 숫자 · 자격 단정 · 너무 긴 글이면 버린다"""
+    if not isinstance(ask, str):
+        return None
+    text = _INLINE_CITE_RE.sub("", ask).strip()
+    if not text or len(text) > ASK_MAX or has_assertion(text):
+        return None
+    if unsupported_numbers(text, _evidence_text(hits, list(range(1, len(hits) + 1)))):
+        return None
+    return text if text.endswith("?") else text.rstrip(".") + "?"
+
+
 def finalize(draft: dict | None, hits: list[dict]) -> Checked:
     """문장별로 검사해 통과한 문장만 출처를 붙여 잇고, 끝에 확인 안내를 붙인다."""
     names = [h["policy_name"] for h in hits]
@@ -146,5 +162,8 @@ def finalize(draft: dict | None, hits: list[dict]) -> Checked:
         used.extend(refs)
     if draft.get("missing") is True:
         parts.append(MISSING_NOTICE)
+    ask = check_ask(draft.get("ask"), hits)
+    if ask:
+        parts.append(ask)
     parts.append(CHECK_NOTICE)
     return Checked(" ".join(parts), sorted(set(used)), fallback=False)

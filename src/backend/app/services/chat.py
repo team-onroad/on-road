@@ -145,15 +145,21 @@ def _route(
         intent = intent_job.result() if intent_job else intent
     if intent == "policy":
         on_stage("search")
-        found = search(db, user, body.message, today, rag)
-        roadmap = None
+        # 맞춤 로드맵(같은 종류 중 더 유리한 정책 · 신청 시기)은 답변 AI 의 [내 조건]과 '내 조건으로 보면'에 같이 쓴다.
+        # 못 만들어도 답변은 그대로 (조건 없이 일반 안내로)
+        try:
+            roadmap = build_roadmap(db, user, today)
+        except Exception as e:  # noqa: BLE001
+            logger.error("맞춤 로드맵 만들기 실패: %s", type(e).__name__)
+            roadmap = None
+        found = search(db, user, body.message, today, rag, personal=True, roadmap=roadmap)
         if found.answer:
             on_stage("check")
             found.answer = normalize_amounts(found.answer)  # "300천원" → "30만 원" (앱 표기와 같게)
             # 답변 끝에 이 사람 기준 판정 · 더 유리한 방법 (규칙). answer 글에 붙여서 응답 형식은 그대로.
             # 덧붙이기가 실패해도 답변은 그대로 나간다
             try:
-                roadmap = build_roadmap(db, user, today)
+                roadmap = roadmap or build_roadmap(db, user, today)
                 ids = [r.policy_id for r in found.results]
                 by_id = {p.id: p for p in db.scalars(select(Policy).where(Policy.id.in_(ids)))} if ids else {}
                 note = my_check.lines(db, user, found.results, by_id, today, roadmap)

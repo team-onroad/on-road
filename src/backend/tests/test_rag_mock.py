@@ -13,9 +13,10 @@ ALL_DUMMY = ["D001", "D002", "D003", "D004"]
 
 def test_signature_matches_spec():
     sig = inspect.signature(search_policies)
-    assert list(sig.parameters) == ["question", "candidate_policy_keys", "top_k", "answer"]
+    assert list(sig.parameters) == ["question", "candidate_policy_keys", "top_k", "answer", "context"]
     assert sig.parameters["top_k"].default == 5
     assert sig.parameters["answer"].default is True  # False: 답변 없이 근거만
+    assert sig.parameters["context"].default is None  # 상담의 [내 조건]
 
 
 def test_rag_client_uses_mock_by_default(monkeypatch):

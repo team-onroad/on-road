@@ -65,9 +65,9 @@ def test_same_search_reuses_rag(api, db_session, monkeypatch):
     calls = []
     real = policy_service._call_rag_now
 
-    def counting(rag, question, keys, answer=True):
+    def counting(rag, question, keys, answer=True, context=None):
         calls.append(question)
-        return real(rag, question, keys, answer)
+        return real(rag, question, keys, answer, context)
 
     monkeypatch.setattr(policy_service, "_call_rag_now", counting)
     body = {"user_id": str(user.id), "question": "자립수당   받을 수 있나요?"}

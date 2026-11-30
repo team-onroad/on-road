@@ -67,7 +67,7 @@ def generate_answer(question: str, hits: list[dict]) -> dict | None:
     resp = _client().with_options(timeout=ANSWER_TIMEOUT, max_retries=0).chat.completions.create(
         model=get_rag_settings().rag_chat_model,
         temperature=0,
-        max_tokens=600,
+        max_tokens=800,  # 결론 · 비교 · 추가 질문까지 (최대 6문장)
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": ANSWER_SYSTEM},

@@ -31,7 +31,7 @@ from functools import lru_cache
 
 from chromadb.api.models.Collection import Collection
 
-from rag.guard import finalize, source_label
+from rag.guard import PROFILE_LABEL, finalize, source_label
 from rag.terms import expand_query, keyword_hits, keywords
 
 logger = logging.getLogger(__name__)
@@ -246,8 +246,11 @@ class PolicySearcher:
             hits = hits[: top_k - 1]
         return [*hits, {**meta, "id": cid, "content": doc, "distance": None}]
 
-    def __call__(self, question: str, candidate_policy_keys: list[str], top_k: int = 5, answer: bool = True) -> dict:
-        """answer=False: 답변 문장을 만들지 않고 근거(정책)만 (분야별 목록처럼 카드만 보여 줄 때. LLM 호출이 없어 빠르다)"""
+    def __call__(self, question: str, candidate_policy_keys: list[str], top_k: int = 5, answer: bool = True,
+                 context: dict | None = None) -> dict:
+        """answer=False: 답변 문장을 만들지 않고 근거(정책)만 (분야별 목록처럼 카드만 보여 줄 때. LLM 호출이 없어 빠르다).
+        context: 상담의 [내 조건] {"title", "profile", "policies": {policy_key: 앱 판정}}.
+        있으면 근거 맨 끝에 [내 조건] 하나를 더 붙여 답변 AI 가 이 사람 기준으로 답하게 한다 (출처: 내 등록 정보)"""
         question = question.strip()
         if not question or not candidate_policy_keys:
             return dict(NO_EVIDENCE)
@@ -267,8 +270,10 @@ class PolicySearcher:
                                       question, candidate_policy_keys, hits)
         hits = self.add_apply_chunk(hits, top_k)
 
+        mine = profile_hit(context, hits)
+        given = hits + [mine] if mine else hits
         try:
-            draft = self.answer(question, hits)
+            draft = self.answer(question, given)
         except Exception as e:
             # 답변 LLM 이 늦거나(시간 초과) 실패해도 근거는 이미 찾았다 → 503 대신 근거 정책 안내 + 원문 카드.
             # 단, 뜻이 충분히 가까운 근거(엄격한 거리 상한 안)가 있을 때만. 낱말만 겹친 근거
@@ -288,12 +293,15 @@ class PolicySearcher:
         if draft is None:
             return dict(NO_EVIDENCE)
 
-        checked = finalize(draft, hits)
+        checked = finalize(draft, given)
+        if checked.fallback and mine:
+            checked = finalize(None, hits)  # 고정 안내에는 [내 조건]을 정책 이름처럼 넣지 않는다
+        used = [i for i in checked.used if i < len(hits)]  # [내 조건]은 원문 카드로 보여 주지 않는다
         return self._with_related({
             "status": "answered",
             "answer": checked.answer,
-            "evidences": [_evidence(hits[i]) for i in checked.used],
-        }, question, candidate_policy_keys, [hits[i] for i in checked.used])
+            "evidences": [_evidence(hits[i]) for i in used],
+        }, question, candidate_policy_keys, [hits[i] for i in used])
 
     def _keyword_only(self, question: str, candidate_policy_keys: list[str], top_k: int, answer: bool) -> dict:
         """OpenAI 가 안 될 때의 결과. 답변 LLM 도 같은 OpenAI 라 부르지 않고(부르면 12초 기다린 뒤 실패)
@@ -329,6 +337,19 @@ def _matched_form(word: str, text: str) -> str | None:
     return None
 
 
+def profile_hit(context: dict | None, hits: list[dict]) -> dict | None:
+    """[내 조건] 근거 하나: 등록된 정보 + 근거로 뽑힌 정책들의 앱 판정 (다른 정책 판정은 넣지 않는다)"""
+    if not context or not context.get("profile"):
+        return None
+    judged = context.get("policies") or {}
+    lines = [judged[k] for k in dict.fromkeys(h.get("policy_key") for h in hits) if k in judged]
+    content = "[사용자 정보]\n" + context["profile"]
+    if lines:
+        content += "\n[근거 정책별 앱 판정]\n" + "\n".join(f"- {line}" for line in lines)
+    return {"id": "profile", "policy_key": None, "policy_name": PROFILE_LABEL, "source": "",
+            "content": content, "distance": None, "kind": "profile"}
+
+
 def _evidence(hit: dict) -> dict:
     content = f"[출처: {source_label(hit)}]\n{hit['content']}" if hit.get("source") else hit["content"]
     score = None if hit["distance"] is None else round(1 - hit["distance"], 4)
@@ -359,8 +380,9 @@ def _default_searcher() -> PolicySearcher:
 _default_searcher.cache_clear = _build_searcher.cache_clear  # 테스트에서 다시 만들 때
 
 
-def search_policies(question: str, candidate_policy_keys: list[str], top_k: int = 5, answer: bool = True) -> dict:
-    return _default_searcher()(question, candidate_policy_keys, top_k, answer)
+def search_policies(question: str, candidate_policy_keys: list[str], top_k: int = 5, answer: bool = True,
+                    context: dict | None = None) -> dict:
+    return _default_searcher()(question, candidate_policy_keys, top_k, answer, context)
 
 
 _prefetch_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="rag-prefetch")

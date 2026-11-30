@@ -484,3 +484,92 @@ def test_my_check_failure_keeps_answer(api, db_session, llm, rag, monkeypatch):
 
     assert res.status_code == 200
     assert res.json()["search"]["answer"] == "근거 기반 답변"
+
+
+# ------------------------------------------------------------------ 답변 AI 에 주는 [내 조건] (ask_context)
+
+
+class ContextRag:
+    """context 를 받는 RAG 함수 (실제 RAG 와 같은 모양)"""
+
+    def __init__(self):
+        self.contexts: list[object] = []
+
+    def __call__(self, question, candidate_policy_keys, top_k=5, answer=True, context=None):
+        self.contexts.append(context)
+        return {"status": "answered", "answer": "근거 기반 답변",
+                "evidences": [{"policy_key": candidate_policy_keys[0], "content": "근거", "score": 0.9}]}
+
+
+@pytest.fixture
+def ctx_rag(api):
+    from app.rag_client import get_search_policies
+
+    fake = ContextRag()
+    app.dependency_overrides[get_search_policies] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_search_policies, None)
+
+
+def test_policy_answer_gets_my_conditions(api, db_session, llm, ctx_rag):
+    from db.models import FamilyMember
+
+    user = make_user(db_session, name="김온로드", phone="01012345678", district="서초구", care_type="foster",
+                     work="student", left_on=date(2025, 8, 1))
+    db_session.add(FamilyMember(user_id=user.id, relation="child", birth_date=date(2024, 1, 2), name="김아기"))
+    db_session.commit()
+    got = make_policy(db_session, policy_key="P001", name="자립준비청년 자립수당 지급")
+    make_policy(db_session, policy_key="P002", name="자립정착금 지원", required_docs=["의무교육확인서"])
+    api.post(f"/api/users/{user.id}/saved-policies", json={"policy_id": got.id, "status": "receiving"})
+    llm.intent = "policy"
+
+    res = _chat(api, user.id, message="정착금이랑 자립수당 같이 받을 수 있어?")
+
+    assert res.status_code == 200, res.text
+    ctx = ctx_rag.contexts[0]
+    profile = ctx["profile"]
+    assert "- 나이: 만 21세" in profile
+    assert "- 사는 곳: 서울 서초구" in profile
+    assert "- 상황: 퇴소 후 (퇴소한 지 1년 2개월)" in profile
+    assert "- 보호받던 곳: 가정위탁" in profile
+    assert "- 지금 하는 일: 학생" in profile
+    assert "- 가족: 자녀 만 2세" in profile
+    assert "- 지금 받고 있는 지원: 자립수당 지급" in profile
+    assert "등록되지 않은 정보" not in profile
+    # 이름 · 전화번호 · 생년월일 · 가족 이름은 보내지 않는다
+    for secret in ("김온로드", "01012345678", "2005", "김아기", "2024"):
+        assert secret not in str(ctx)
+    assert ctx["policies"]["P001"] == "자립수당 지급: 지금 받고 있는 지원"
+    assert ctx["policies"]["P002"].startswith("자립정착금 지원: 나이·지역 조건 맞음")
+    assert "자립정착금 의무교육: 아직 안 들음" in ctx["policies"]["P002"]
+
+
+def test_my_conditions_list_what_is_not_registered(api, db_session, llm, ctx_rag):
+    user = make_user(db_session, status="leaving_soon")
+    make_policy(db_session, policy_key="P001", name="자립수당")
+    llm.intent = "policy"
+
+    _chat(api, user.id, message="자립수당")
+
+    profile = ctx_rag.contexts[0]["profile"]
+    assert "- 상황: 퇴소 예정 (퇴소 예정일 등록 안 됨)" in profile
+    assert "- 등록되지 않은 정보: 시·군·구, 보호받던 곳, 퇴소 예정일" in profile
+
+
+def test_search_screen_does_not_send_my_conditions(api, db_session, ctx_rag):
+    user = make_user(db_session)
+    make_policy(db_session, policy_key="P001", name="자립수당")
+
+    res = api.post("/api/search", json={"user_id": str(user.id), "question": "자립수당"})
+
+    assert res.status_code == 200
+    assert ctx_rag.contexts == [None]
+
+
+def test_context_digest_changes_with_conditions():
+    from app.services.ask_context import AskContext
+
+    a = AskContext(profile="- 나이: 만 21세", policies={"P001": "맞음"})
+    assert a.digest() == AskContext(profile="- 나이: 만 21세", policies={"P001": "맞음"}).digest()
+    assert a.digest() != AskContext(profile="- 나이: 만 22세", policies={"P001": "맞음"}).digest()
+    assert a.digest() != AskContext(profile="- 나이: 만 21세", policies={"P001": "확인 필요"}).digest()
