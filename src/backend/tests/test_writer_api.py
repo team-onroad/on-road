@@ -833,3 +833,24 @@ def test_start_policy_form_without_form_id_uses_linked_form(api, db_session, doc
     _write_linked(forms_dir)
     doc = api.post("/api/documents", json={"user_id": str(user.id), "source_type": "policy_form", "policy_id": policy.id}).json()
     assert doc["source_id"] == f"welfare-apply@p{policy.id}"
+
+
+def test_assist_uses_my_facts_and_understands_requests(api, db_session, doc_llm):
+    """AI 부탁하기: 내 정보(나이 · 지역 · 상황 · 이 서류에 적은 짧은 칸)를 넘기고 이름 · 연락처는 넘기지 않는다.
+    '써 줘'는 초안, '더 짧게'는 고치기, '뭐 써야 돼?'는 AI 가 고른다"""
+    user = make_user(db_session, name="김민지", phone="01012345678")
+    doc_id = _create(api, user).json()["document_id"]
+    _patch(api, user, doc_id, "plan", value="공부 계획입니다.")
+
+    _assist(api, user, doc_id, "reason", "내 정보 넣어서 써줘")
+    req = [a[0] for n, a in doc_llm.calls if n == "assist_field"][-1]
+    facts = " ".join(req["my_facts"])
+    assert "만 " in facts and "사는 지역" in facts and "상황" in facts
+    assert "김민지" not in facts and "010" not in facts
+    assert req["intent"] == "draft"
+
+    _patch(api, user, doc_id, "reason", value="저는 장학금이 필요합니다. 생활비가 부족합니다.")
+    _assist(api, user, doc_id, "reason", "더 짧게 다듬어줘")
+    assert [a[0] for n, a in doc_llm.calls if n == "assist_field"][-1]["intent"] == "revise"
+    _assist(api, user, doc_id, "reason", "뭐 써야 돼?")
+    assert "intent" not in [a[0] for n, a in doc_llm.calls if n == "assist_field"][-1]

@@ -130,9 +130,14 @@ def _context(req: dict) -> str:
     ][:OTHER_FIELDS_MAX]
     for o in others:
         lines.append(f"같은 서류의 다른 칸 「{o['label']}」: {o['text'][:OTHER_FIELD_CHARS]}")
-    if not lines:
-        return ""
-    return "\n[참고 맥락] (사실을 지어내는 데 쓰지 말고, 앞뒤가 맞게 쓰는 데만 참고)\n" + "\n".join(lines) + "\n"
+    out = ""
+    if lines:
+        out += "\n[참고 맥락] (사실을 지어내는 데 쓰지 말고, 앞뒤가 맞게 쓰는 데만 참고)\n" + "\n".join(lines) + "\n"
+    facts = [f for f in req.get("my_facts") or [] if _text(f)][:MY_FACTS_MAX]
+    if facts:
+        out += ("\n[내 정보] (사용자가 앱과 이 서류에 직접 넣은 사실. 이 칸과 관련 있는 것만 글에 자연스럽게 녹여 쓴다)\n"
+                + "\n".join(f"- {f}" for f in facts) + "\n")
+    return out
 
 
 def _user_message(req: dict) -> str:
@@ -140,12 +145,14 @@ def _user_message(req: dict) -> str:
     return json.dumps({"지금_쓴_내용": current or "(비어 있음)", "요청": req.get("prompt", "")}, ensure_ascii=False)
 
 
+MY_FACTS_MAX = 24
+
 _BRACKET_RE = re.compile(r"\[[^\[\]\n]{1,30}\]")
 
 
 def assist_field(req: dict, generate: Generate | None = None) -> dict:
     """req: document_title, field{label, guide, caution, outline, example, essay, multiline},
-    current_text, prompt, stage, status, context, other_fields[{label, text}], max_chars
+    current_text, prompt, stage, status, context, other_fields[{label, text}], my_facts[str], max_chars
     → {"action": tip|outline|draft|revise, "text"}"""
     field = req.get("field") or {}
     max_chars = int(req.get("max_chars") or DEFAULT_MAX_CHARS)
@@ -157,10 +164,13 @@ def assist_field(req: dict, generate: Generate | None = None) -> dict:
         max_chars=max_chars,
         context=_context(req),
     )
+    if req.get("intent") in ("draft", "revise"):
+        system += (f'\n이번 요청 종류는 "{req["intent"]}"다. tip 으로 답하지 말고 칸에 들어갈 글을 쓴다.'
+                   ' 요청에 담긴 말투·길이·더할 내용·뺄 내용을 그대로 따른다.')
     force = req.get("force_action")
     if force in ("draft", "revise"):
         # 대화형 작성: 사용자가 말한 내용으로 바로 칸을 채우거나 고친다 (넣을 내용 안내·문장 구조가 아님)
-        system += f'\n이번 요청 종류는 "{force}"로 정해져 있다. 사용자가 말한 사실만 써서 칸에 들어갈 글을 쓴다.'
+        system += (f'\n이번 요청 종류는 "{force}"로 정해져 있다. 사용자가 말한 사실과 [내 정보]만 써서 칸에 들어갈 글을 쓴다.')
         system += ('\n단, 사용자 말이 이 칸과 상관없는 잡담이면(예: "나 배고파", "졸려") 글을 쓰지 말고 '
                    'action 을 "tip"으로 하고, text 에 이 칸에 어떤 내용을 말해 주면 되는지 한 문장으로 묻는다 (해요체).')
     out = (generate or _openai_generate)([

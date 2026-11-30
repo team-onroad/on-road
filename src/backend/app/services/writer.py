@@ -1049,6 +1049,89 @@ def _other_fields(db: Session, doc: Document, field_id: str) -> list[dict]:
     return out[:OTHER_FIELDS_FOR_AI]
 
 
+_CARE_TEXT = {"child_facility": "아동복지시설", "foster": "가정위탁", "youth_facility": "청소년쉼터·청소년복지시설"}
+_WORK_TEXT = {"student": "학생", "working": "일하는 중", "job_seeking": "구직 중", "resting": "쉬는 중"}
+# 내 정보로 넘기지 않는 칸 이름 (이름 · 연락처 · 번호 · 주소)
+_PRIVATE_LABEL = re.compile(r"성\s*명|이\s*름|주민|외국인등록|계좌|예금주|연락처|전화|휴대|이메일|e-?mail|주\s*소|우편|생년월일|서명|학번|사번")
+MY_FIELDS_FOR_AI = 15
+
+
+def _my_facts(db: Session, user: User, doc: Document, field_id: str, today: date) -> list[str]:
+    """AI 부탁하기에 넘기는 '내 정보': 사용자가 앱 · 이 서류에 직접 넣은 사실 중 사람을 특정하지 않는 것만.
+    이름 · 생년월일 · 연락처 · 주소 · 계좌 · 주민등록번호 같은 값은 넣지 않는다"""
+    from app.services.credentials import rows as credential_rows
+    from app.services.saved_policies import receiving
+
+    age = calc_age(user.birth_date, today)
+    facts = [f"나이: 만 {age}세", f"사는 지역: {' '.join(x for x in (user.region, user.district) if x)}"]
+    if user.status == "left_care":
+        left = getattr(user, "left_on", None)
+        if left is not None:
+            months = (today.year - left.year) * 12 + today.month - left.month
+            facts.append(f"상황: 보호종료 후 {months // 12}년 {months % 12}개월" if months >= 12 else f"상황: 보호종료 후 {max(months, 0)}개월")
+        else:
+            facts.append("상황: 보호종료함")
+    elif user.status == "leaving_soon":
+        facts.append("상황: 퇴소 예정" + (f" ({user.d_date.year}년 {user.d_date.month}월)" if user.d_date else ""))
+    else:
+        facts.append("상황: 보호 중")
+    if getattr(user, "care_type", None) in _CARE_TEXT:
+        facts.append(f"보호받던 곳: {_CARE_TEXT[user.care_type]}")
+    if getattr(user, "work", None) in _WORK_TEXT:
+        facts.append(f"지금 하는 일: {_WORK_TEXT[user.work]}")
+    fam = [m.relation for m in getattr(user, "family", None) or []]
+    if fam:
+        facts.append("가족: " + ", ".join(f"{w} {fam.count(r)}명" for r, w in (("sibling", "동생"), ("child", "자녀")) if r in fam))
+    creds = [r.name for r in credential_rows(db, user)]
+    if creds:
+        facts.append("이수한 교육·자격증: " + ", ".join(creds[:6]))
+    got = receiving(db, user)
+    if got:
+        names = [p.name for p in db.scalars(select(Policy).where(Policy.id.in_(list(got))))]
+        if names:
+            facts.append("지금 받는 지원: " + ", ".join(names[:4]))
+    # 이 서류에 이미 적은 짧은 칸 (학과 · 학년 · 장학 구분 등). 서술형은 other_fields 로 따로 간다
+    specs = _specs(doc)
+    for r in _rows(db, doc):
+        spec = specs.get(r.field_id)
+        if spec is None or r.field_id == field_id or spec.get("essay") or _personal(spec):
+            continue
+        label = spec.get("easy_label") or spec["label"]
+        if _PRIVATE_LABEL.search(spec["label"]) or _PRIVATE_LABEL.search(spec.get("section") or ""):
+            continue
+        text = _value(r.segments).strip()
+        if text and len(text) <= 60:
+            facts.append(f"이 서류에 적은 {label}: {text}")
+        if len(facts) >= MY_FIELDS_FOR_AI + 8:
+            break
+    return facts
+
+
+# AI 부탁하기 말귀: 쓰라는 말 · 고치라는 말 · 틀 · 물음
+_WRITE_RE = re.compile(r"(?:써|작성해|작성|채워|적어|만들어|완성해|넣어|짜)\s*(?:줘|주|봐|볼|달|줄|라)|초안|작성\s*부탁")
+_REVISE_RE = re.compile(r"(?:고쳐|고치|다듬|바꿔|바꾸|짧게|길게|줄여|줄이|늘려|늘리|추가|덧붙|더\s*넣|넣어|빼|자연스럽|공손|부드럽|정리|매끄럽|구체적|자세히|보완)")
+_OUTLINE_RE = re.compile(r"(?:틀|구조|순서|목차|개요|뼈대)")
+_AGAIN_RE = re.compile(r"(?:다시|새로|처음부터)")
+
+
+def assist_intent(prompt: str, current: str) -> tuple[str | None, bool]:
+    """(정한 요청 종류 또는 None=AI 가 고름, 덮어쓸지). 물음이 섞여도 쓰라는 말이 있으면 쓴다"""
+    from app.services.interview import _is_question
+
+    p = prompt.strip()
+    has = bool(current.strip())
+    if _OUTLINE_RE.search(p) and not _WRITE_RE.search(p):
+        return None, False
+    again = bool(_AGAIN_RE.search(p))
+    if has and _REVISE_RE.search(p) and not again:
+        return "revise", False
+    if _WRITE_RE.search(p) or (not has and _REVISE_RE.search(p)):
+        return "draft", again or not has
+    if _is_question(p):
+        return None, False
+    return None, False
+
+
 _REQ_WORDS = re.compile(r"(?:적어|써|넣어|채워|입력해|해)\s*(?:줘|주세요|줄래|주라)")
 
 
@@ -1175,8 +1258,12 @@ def _assist(
         "status": status,
         "context": doc.context,
         "other_fields": _other_fields(db, doc, body.field_id),
+        "my_facts": _my_facts(db, user, doc, body.field_id, today),
         "max_chars": ASSIST_MAX_CHARS,
     }
+    force, replace = assist_intent(body.prompt, req["current_text"])
+    if force is not None:
+        req["intent"] = force  # 말귀: 쓰라는 말이면 draft, 고치라는 말이면 revise 로 AI 에 못 박는다
     out = call_llm("assist_field", doc_llm.assist_field, _check_assist, req)
     action, text = out["action"], out["text"].strip()[:ASSIST_MAX_CHARS]
     if action in ("draft", "revise") and _echoes_request(text, body.prompt):
@@ -1190,7 +1277,7 @@ def _assist(
     if action == "tip":
         row.tip = text
     else:
-        if action == "revise" or body.mode == "replace" or not current.strip():
+        if action == "revise" or body.mode == "replace" or replace or not current.strip():
             new = [{"text": text, "source": "ai"}]
         else:
             sep = "" if current.endswith(("\n", " ")) else ("\n" if spec["multiline"] or spec["essay"] else " ")

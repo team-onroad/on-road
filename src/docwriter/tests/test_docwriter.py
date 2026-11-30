@@ -69,6 +69,15 @@ def test_assist_prompt_has_field_and_rules():
     assert user == {"지금_쓴_내용": "(비어 있음)", "요청": "예시 써 줘"}
 
 
+def test_assist_prompt_has_my_facts_and_intent():
+    """내 정보는 [내 정보]로 넘기고 써도 된다고 알린다. 말귀로 정한 요청 종류(intent)도 못 박는다"""
+    fake = FakeLLM({"action": "draft", "text": "보호종료 후 1년 5개월이 지났습니다."})
+    assist_field(req(my_facts=["나이: 만 19세", "상황: 보호종료 후 1년 5개월"], intent="draft"), generate=fake)
+    system = fake.calls[0][0]["content"]
+    assert "[내 정보]" in system and "- 상황: 보호종료 후 1년 5개월" in system
+    assert '이번 요청 종류는 "draft"다' in system
+
+
 @pytest.mark.parametrize("out", [{"action": "x", "text": "a"}, {"action": "draft", "text": "  "}, [], {"action": "tip"}])
 def test_assist_bad_output_raises(out):
     with pytest.raises(DocwriterFormatError):
